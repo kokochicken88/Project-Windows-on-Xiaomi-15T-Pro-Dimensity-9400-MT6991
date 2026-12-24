@@ -1,0 +1,50 @@
+## @file
+#  Copyright (c) 2026 Ko_KO_CHICKEN
+#  SPDX-License-Identifier: GPL-2.0-only
+#
+#  KlimtMdProbeDxe v0.8 ——  klimt（MT6991）蜂巢數據機 M2f：RPC 0x4014 AMMS DRDI（modem 分割區唯讀）＋例外解碼＋ring／RPC 服務＋HS1 回應（真機 runtime data 重放）＋MD 電源循環（照真機 power_off→power_on）＋MT6363 vdigrf 0.7 V＋DPSW＋vmodem 0.8 V（閘門）、清 smem、建 CCIF ring、CCIF reset、power_on 後半 SMC、MD_KERNEL_BOOT_UP 放行 MD，觀察 5 秒。
+#  不碰 NVRAM／MD 映像區／DPMAIF。RTB 回呼內同步執行。
+##
+
+[Defines]
+  INF_VERSION                    = 0x00010005
+  BASE_NAME                      = KlimtMdProbeDxe
+  FILE_GUID                      = 419301DA-E881-42E0-AAD6-1CF539C90DB0
+  MODULE_TYPE                    = DXE_DRIVER
+  VERSION_STRING                 = 0.8
+  ENTRY_POINT                    = KlimtMdProbeDxeEntry
+
+[Sources]
+  KlimtMdProbeDxe.c
+
+[Packages]
+  MdePkg/MdePkg.dec
+  MdeModulePkg/MdeModulePkg.dec
+  EmbeddedPkg/EmbeddedPkg.dec
+  KlimtPkg/KlimtPkg.dec
+
+[LibraryClasses]
+  UefiDriverEntryPoint
+  UefiBootServicesTableLib
+  DxeServicesTableLib
+  MemoryAllocationLib
+  HobLib
+  FdtLib
+  ArmSmcLib
+  BaseLib
+  BaseMemoryLib
+  IoLib
+  PrintLib
+  TimerLib
+
+[Protocols]
+  gEfiCpuArchProtocolGuid               ## CONSUMES
+  gEfiBlockIoProtocolGuid               ## CONSUMES
+  gEfiPartitionInfoProtocolGuid         ## CONSUMES
+
+[Guids]
+  gFdtHobGuid                           ## CONSUMES
+  gEfiEventReadyToBootGuid              ## CONSUMES
+
+[Depex]
+  gEfiCpuArchProtocolGuid

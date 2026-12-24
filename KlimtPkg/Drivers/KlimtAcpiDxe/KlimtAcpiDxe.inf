@@ -1,0 +1,35 @@
+## @file
+#  Copyright (c) 2026 Ko_KO_CHICKEN
+#  SPDX-License-Identifier: GPL-2.0-only
+#
+#  KlimtAcpiDxe v0.11 —— klimt（MT6991）最小 ACPI 表（FADT／MADT／GTDT／DSDT＋USB0／UFS0／TCH0／GPU0（旗標頁）），自建 RSDP 裝進 EFI 設定表。
+##
+[Defines]
+  INF_VERSION                    = 0x00010005
+  BASE_NAME                      = KlimtAcpiDxe
+  FILE_GUID                      = 8577E05B-D0D8-47D8-84A2-2EC64C0B44F7
+  MODULE_TYPE                    = DXE_DRIVER
+  VERSION_STRING                 = 0.11
+  ENTRY_POINT                    = KlimtAcpiDxeEntry
+
+[Sources]
+  KlimtAcpiDxe.c
+
+[Packages]
+  MdePkg/MdePkg.dec
+  KlimtPkg/KlimtPkg.dec
+
+[LibraryClasses]
+  UefiDriverEntryPoint
+  UefiBootServicesTableLib
+  BaseLib
+  BaseMemoryLib
+  PrintLib
+  IoLib
+
+[Guids]
+  gEfiAcpi20TableGuid
+  gEfiEventReadyToBootGuid
+
+[Depex]
+  TRUE

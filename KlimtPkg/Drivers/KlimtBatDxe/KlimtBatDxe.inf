@@ -1,0 +1,36 @@
+## @file
+#  Copyright (c) 2026 Ko_KO_CHICKEN
+#  SPDX-License-Identifier: GPL-2.0-only
+#
+#  KlimtBatDxe v0.1 —— klimt 電池監看（BQ28Z610 @ i2c10 0x55，唯讀）。
+##
+[Defines]
+  INF_VERSION                    = 0x00010005
+  BASE_NAME                      = KlimtBatDxe
+  FILE_GUID                      = 3C9B5E21-7A40-4D8F-B6C3-91E2F04A7D58
+  MODULE_TYPE                    = DXE_DRIVER
+  VERSION_STRING                 = 0.1
+  ENTRY_POINT                    = KlimtBatDxeEntry
+
+[Sources]
+  KlimtBatDxe.c
+
+[Packages]
+  MdePkg/MdePkg.dec
+  KlimtPkg/KlimtPkg.dec
+
+[LibraryClasses]
+  UefiDriverEntryPoint
+  UefiBootServicesTableLib
+  BaseLib
+  BaseMemoryLib
+  IoLib
+  PrintLib
+  DebugLib
+  KlimtI2cLib
+
+[Guids]
+  gEfiEventReadyToBootGuid              ## CONSUMES
+
+[Depex]
+  TRUE

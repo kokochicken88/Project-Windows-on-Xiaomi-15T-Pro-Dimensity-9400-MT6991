@@ -1,0 +1,40 @@
+## @file
+#  Copyright (c) 2026 Ko_KO_CHICKEN
+#  SPDX-License-Identifier: GPL-2.0-only
+#
+#  KlimtBootDxe v0.1 —— 把 KlimtBootApp 註冊為 BootOrder 第一項。
+##
+[Defines]
+  INF_VERSION                    = 0x00010005
+  BASE_NAME                      = KlimtBootDxe
+  FILE_GUID                      = AEE90015-FC2B-472C-B183-A3A0BED1B19C
+  MODULE_TYPE                    = DXE_DRIVER
+  VERSION_STRING                 = 0.1
+  ENTRY_POINT                    = KlimtBootDxeEntry
+
+[Sources]
+  KlimtBootDxe.c
+
+[Packages]
+  MdePkg/MdePkg.dec
+  MdeModulePkg/MdeModulePkg.dec
+  KlimtPkg/KlimtPkg.dec
+
+[LibraryClasses]
+  UefiDriverEntryPoint
+  UefiBootServicesTableLib
+  UefiBootManagerLib
+  BaseLib
+  BaseMemoryLib
+  DevicePathLib
+  MemoryAllocationLib
+  PrintLib
+
+[Protocols]
+  gEfiLoadedImageProtocolGuid
+
+[Guids]
+  gEfiEventReadyToBootGuid
+
+[Depex]
+  gEfiVariableArchProtocolGuid AND gEfiVariableWriteArchProtocolGuid

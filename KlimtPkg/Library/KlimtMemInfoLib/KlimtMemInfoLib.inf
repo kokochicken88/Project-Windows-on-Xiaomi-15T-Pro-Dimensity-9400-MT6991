@@ -1,0 +1,49 @@
+#/* @file
+#  Copyright (c) 2026 Ko_KO_CHICKEN
+#  SPDX-License-Identifier: GPL-2.0-only
+#
+#  KlimtMemInfoLib —— klimt / MT6991 的 ArmVirtMemInfoLib 實作
+#
+#  取代 ArmVirtPkg/Library/QemuVirtMemInfoLib/QemuVirtMemInfoLib.inf
+#
+#  FILE_GUID 請自己跑 uuidgen 換掉,不要和 KlimtPkg.dec
+#  或 KlimtPlatformLib.inf 重複。
+#*/
+
+[Defines]
+  INF_VERSION                    = 0x0001001A
+  BASE_NAME                      = KlimtMemInfoLib
+  FILE_GUID                      = 285f4d06-1364-45be-b688-30c1f536e986
+  MODULE_TYPE                    = BASE
+  VERSION_STRING                 = 1.0
+  LIBRARY_CLASS                  = ArmVirtMemInfoLib
+  CONSTRUCTOR                    = KlimtMemInfoLibConstructor
+
+[Sources]
+  KlimtMemInfoLib.c
+
+[Packages]
+  ArmPkg/ArmPkg.dec
+  ArmVirtPkg/ArmVirtPkg.dec
+  EmbeddedPkg/EmbeddedPkg.dec
+  MdeModulePkg/MdeModulePkg.dec
+  MdePkg/MdePkg.dec
+  KlimtPkg/KlimtPkg.dec
+
+[LibraryClasses]
+  ArmLib
+  BaseMemoryLib
+  DebugLib
+  MemoryAllocationLib
+  PcdLib
+
+[Guids]
+  gArmVirtSystemMemorySizeGuid
+
+[Pcd]
+  gArmTokenSpaceGuid.PcdFvBaseAddress
+  gArmTokenSpaceGuid.PcdSystemMemoryBase
+  gArmTokenSpaceGuid.PcdSystemMemorySize
+
+[FixedPcd]
+  gArmTokenSpaceGuid.PcdFvSize

@@ -1,0 +1,163 @@
+# pIMP – Project Impossible
+
+UEFI firmware (EDK II) for running Windows on ARM on bare metal on the **Xiaomi 15T Pro** (`klimt`, MediaTek Dimensity 9400+ / MT6991).
+
+[繁體中文](#繁體中文)
+
+This repository holds the **EDK II part**: the platform package `KlimtPkg` and its build tools. The Windows drivers will follow later.
+
+## Read this first
+
+- **Only for the Xiaomi 15T Pro (`klimt`) with an unlocked bootloader.** Developed on one phone with firmware OS2.0.201.0. Other versions are untested; other phones will not work.
+- **Flash only the `boot` partition of a slot you can restore, and back up first.** Never flash `lk`, `tee`, `gz`, `preloader` or any other boot-chain partition. We know of no public tool that can recover this chip if those are damaged.
+- The phone's storage is writable from the UEFI Shell in this image. A wrong command there can destroy Android or your data.
+- The Cortex-X925 is requested at up to 3.73 GHz and gets hot. Lower it in Boot Menu → CPU Configuration. The Overclock page is experimental.
+- `KlimtMdProbeDxe` powers up the modem on every boot. To leave it out, comment out its line in `KlimtPkg/KlimtFvMain.fdf.inc`.
+- No warranty. You do this at your own risk.
+
+## What is in KlimtPkg
+
+| Module | Purpose |
+|---|---|
+| PrePi, KlimtMemInfoLib, KlimtSerialPortLib | Entry as an arm64 kernel image, memory map, UART0 |
+| KlimtGopDxe | Graphics output on the 1280x2772 command mode panel; frames are pushed by the display GCE, with cpu3 as fallback |
+| KlimtCpuSwitchDxe | Moves UEFI, and so Windows, from the Cortex-A720 boot core to the Cortex-X925 |
+| KlimtAcpiDxe, KlimtSmbiosDxe | ACPI and SMBIOS tables, X925 clock request |
+| KlimtHighMemDxe | Adds the rest of the 12 GB RAM |
+| KlimtUfsDxe | UFS 4 host bring-up and hand-over to Windows |
+| KlimtUsbDxe, KlimtXhciDxe | Type-C host mode: VBUS, PHY, xHCI |
+| KlimtTouchDxe | Goodix GT9916K touch bring-up |
+| KlimtBootDxe, KlimtBootApp | Boot Menu, operated with the volume and power keys |
+| KlimtWdtDxe | Turns off the watchdog |
+| KlimtAudProbeDxe, KlimtBatDxe | Speaker and microphone test, battery gauge readout |
+| KlimtWifiProbeDxe | MT6653 Wi-Fi start-up and hand-over to the Windows driver |
+| KlimtGpuProbeDxe, KlimtMdProbeDxe, KlimtPmProbeDxe | GPU, modem and CPU power experiments |
+
+Windows sees a single CPU core (the Cortex-X925) in this version.
+
+## Build
+
+Tested on Ubuntu 24.04.
+
+```bash
+sudo apt install git build-essential uuid-dev python3 lz4 acpica-tools gcc-aarch64-linux-gnu
+
+git clone https://github.com/tianocore/edk2.git
+git -C edk2 checkout 2970e5699ba6267f3384ffab20f96647578aebc8
+git -C edk2 submodule update --init
+make -C edk2/BaseTools
+```
+
+Then, in a clone of this repository:
+
+```bash
+EDK2=/path/to/edk2 bash tools/build-klimt.sh
+```
+
+The result is `out/klimt-pimp-boot.img`. `python3 tools/checkfd.py out/klimt-pimp-boot.img --all` lists every module inside it. `bash tools/blobsrc/verify_blobs.sh` rebuilds the three byte arrays embedded in the drivers and compares them.
+
+## Files you have to take from your own phone
+
+These are proprietary and will not be provided here. Everything except the feature in question works without them.
+
+| File | Where | For |
+|---|---|---|
+| `WIFI_MT6653_PATCH_MCU_2g2a_1_hdr.bin` | `KlimtPkg/Firmware/Mt6653/` before building; the build script picks it up | Wi-Fi |
+| `WIFI_RAM_CODE_MT6653_2g2a_1.bin`, `WIFI_MT6653_PHY_RAM_CODE_2g2a_1.bin`, `WIFI` (your Wi-Fi NVRAM) | `\klimt\wifi\` on the EFI system partition | Wi-Fi |
+| `mali_csffw.bin` | `\klimt\gpu\` on the EFI system partition | GPU |
+
+The Wi-Fi files must come from the same firmware version.
+
+## Use of AI
+
+This project was made with AI. Most of the code and documentation was written by AI assistants. Ko_KO_CHICKEN directed the work and tested it on the phone. Read the code before you rely on it.
+
+## License
+
+Copyright (c) 2026 Ko_KO_CHICKEN, to the extent permitted by applicable law. Third-party parts belong to their respective owners.
+
+GPL-2.0-only, see `LICENSE`. Files that come from EDK II stay under BSD-2-Clause-Patent. Origins and copyright holders are listed in `NOTICE.md`.
+
+Issues and test reports are welcome. Pull requests are not merged for now, because the project may change its license later.
+
+---
+
+## 繁體中文
+
+在 **小米 15T Pro**（`klimt`，聯發科天璣 9400+／MT6991）上裸機執行 Windows on ARM 的 UEFI 韌體，基於 EDK II。
+
+這個倉庫是 **EDK II 部分**：平台套件 `KlimtPkg` 和建置工具。Windows 驅動程式之後再公開。
+
+### 使用前必讀
+
+- **只適用於已解鎖 bootloader 的小米 15T Pro（`klimt`）。** 只在一支 OS2.0.201.0 的手機上開發；其他版本沒測過，其他手機不能用。
+- **只刷你能還原的那個槽的 `boot`，而且先備份。** 絕對不要刷 `lk`、`tee`、`gz`、`preloader` 或任何開機鏈分割區，壞掉後目前沒有已知的公開工具能救回來。
+- 映像裡的 UEFI Shell 可以寫入手機儲存空間，指令打錯可能毀掉 Android 或你的資料。
+- Cortex-X925 最高請求 3.73 GHz，會燙。可在 Boot Menu → CPU Configuration 調低。Overclock 頁是實驗功能。
+- `KlimtMdProbeDxe` 每次開機都會啟動數據機。不想要的話，把 `KlimtPkg/KlimtFvMain.fdf.inc` 裡它那一行註解掉。
+- 沒有任何保固，風險自負。
+
+### KlimtPkg 內容
+
+| 模組 | 用途 |
+|---|---|
+| PrePi、KlimtMemInfoLib、KlimtSerialPortLib | 以 arm64 核心映像的形式進入、記憶體配置、UART0 |
+| KlimtGopDxe | 1280x2772 command mode 面板的畫面輸出；由顯示 GCE 送幀，cpu3 備援 |
+| KlimtCpuSwitchDxe | 把 UEFI（以及 Windows）從開機核心 Cortex-A720 移到 Cortex-X925 |
+| KlimtAcpiDxe、KlimtSmbiosDxe | ACPI 與 SMBIOS 表、X925 時脈請求 |
+| KlimtHighMemDxe | 加入 12 GB RAM 的其餘部分 |
+| KlimtUfsDxe | UFS 4 主控初始化並交接給 Windows |
+| KlimtUsbDxe、KlimtXhciDxe | Type-C 主機模式：VBUS、PHY、xHCI |
+| KlimtTouchDxe | Goodix GT9916K 觸控初始化 |
+| KlimtBootDxe、KlimtBootApp | Boot Menu，用音量鍵和電源鍵操作 |
+| KlimtWdtDxe | 關閉看門狗 |
+| KlimtAudProbeDxe、KlimtBatDxe | 喇叭與麥克風測試、電量計讀取 |
+| KlimtWifiProbeDxe | MT6653 Wi-Fi 啟動並交接給 Windows 驅動 |
+| KlimtGpuProbeDxe、KlimtMdProbeDxe、KlimtPmProbeDxe | GPU、數據機與 CPU 電源實驗 |
+
+Windows 在這一版只看得到一顆核心（Cortex-X925）。
+
+### 建置
+
+在 Ubuntu 24.04 測試過。
+
+```bash
+sudo apt install git build-essential uuid-dev python3 lz4 acpica-tools gcc-aarch64-linux-gnu
+
+git clone https://github.com/tianocore/edk2.git
+git -C edk2 checkout 2970e5699ba6267f3384ffab20f96647578aebc8
+git -C edk2 submodule update --init
+make -C edk2/BaseTools
+```
+
+接著 clone 這個倉庫，在裡面執行：
+
+```bash
+EDK2=/path/to/edk2 bash tools/build-klimt.sh
+```
+
+產物是 `out/klimt-pimp-boot.img`。`python3 tools/checkfd.py out/klimt-pimp-boot.img --all` 會列出裡面所有模組。`bash tools/blobsrc/verify_blobs.sh` 會重建驅動內嵌的三段位元組陣列並比對。
+
+### 要從自己手機取得的檔案
+
+這些是專有軟體，這裡不提供。少了它們，只有對應的功能不能用。
+
+| 檔案 | 放哪裡 | 用途 |
+|---|---|---|
+| `WIFI_MT6653_PATCH_MCU_2g2a_1_hdr.bin` | 建置前放進 `KlimtPkg/Firmware/Mt6653/`，建置腳本會自動打包 | Wi-Fi |
+| `WIFI_RAM_CODE_MT6653_2g2a_1.bin`、`WIFI_MT6653_PHY_RAM_CODE_2g2a_1.bin`、`WIFI`（你手機的 Wi-Fi NVRAM） | EFI 系統分割區的 `\klimt\wifi\` | Wi-Fi |
+| `mali_csffw.bin` | EFI 系統分割區的 `\klimt\gpu\` | GPU |
+
+Wi-Fi 的幾個檔案必須來自同一版韌體。
+
+### AI 使用聲明
+
+本項目使用 AI 製作。大部分程式碼和文件由 AI 助手寫成，Ko_KO_CHICKEN 主導並在手機上實測。使用前請自行檢查程式碼。
+
+### 授權
+
+Copyright (c) 2026 Ko_KO_CHICKEN，以適用法律允許的範圍為限。第三方部分的權利屬於各自的權利人。
+
+GPL-2.0-only，見 `LICENSE`；來自 EDK II 的檔案維持 BSD-2-Clause-Patent。來源與版權人列在 `NOTICE.md`。
+
+歡迎回報問題和測試結果。因為之後可能更換授權，目前不合併 Pull Request。

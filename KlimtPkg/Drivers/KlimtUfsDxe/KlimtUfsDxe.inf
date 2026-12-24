@@ -1,0 +1,59 @@
+## @file
+#  Copyright (c) 2026 Ko_KO_CHICKEN
+#  SPDX-License-Identifier: GPL-2.0-only
+#
+#  KlimtUfsDxe — MT6991（klimt）UFS 平台驅動 UP4。
+#
+#  以 NonDiscoverableDeviceRegistrationLib 註冊 UFS（0x16810000，非一致性 DMA），
+#  並安裝 EDKII_UFS_HC_PLATFORM_PROTOCOL（Version 3、SkipHceReenable／SkipLinkStartup）：
+#  PreHce 做電源域檢查、開 8 個時脈閘、SMC 裝置 reset、MTK host reset／0x140／0x160／HCE；
+#  PreLinkStartup 做 pre-link DME 與含重試的 DME_LINKSTARTUP。搭配 NonDiscoverablePciDeviceDxe、
+#  UfsPciHcDxe、UfsPassThruDxe 讓 ScsiBus／ScsiDisk／PartitionDxe 讀到 UFS。
+#  進入點先替系統記憶體補 EFI_MEMORY_WC 能力（非一致性 DMA 緩衝需要）。
+#  M-PHY（0x1680xxxx）完全不碰。輸出走 KlimtGopDxe V8.2 的 PrintLine（Include/Protocol/KlimtDiag.h）。
+##
+
+[Defines]
+  INF_VERSION                    = 0x0001001B
+  BASE_NAME                      = KlimtUfsDxe
+  FILE_GUID                      = 60c76a16-e513-4c84-8ae6-5bd14c79a2df
+  MODULE_TYPE                    = DXE_DRIVER
+  VERSION_STRING                 = 6.3
+  ENTRY_POINT                    = KlimtUfsDxeEntry
+
+[Sources]
+  KlimtUfsDxe.c
+
+[Packages]
+  MdePkg/MdePkg.dec
+  MdeModulePkg/MdeModulePkg.dec
+  KlimtPkg/KlimtPkg.dec
+
+[LibraryClasses]
+  ArmSmcLib
+  BaseLib
+  BaseMemoryLib
+  DebugLib
+  DevicePathLib
+  DxeServicesTableLib
+  IoLib
+  MemoryAllocationLib
+  NonDiscoverableDeviceRegistrationLib
+  PrintLib
+  UefiBootServicesTableLib
+  UefiDriverEntryPoint
+
+[Protocols]
+  gEdkiiUfsHcPlatformProtocolGuid         ## PRODUCES
+  gEdkiiUfsHostControllerProtocolGuid     ## CONSUMES
+  gEfiExtScsiPassThruProtocolGuid         ## CONSUMES
+  gEfiBlockIoProtocolGuid                 ## CONSUMES
+  gEfiDevicePathProtocolGuid              ## CONSUMES
+  gEfiPartitionInfoProtocolGuid           ## CONSUMES
+  gEfiSimpleFileSystemProtocolGuid        ## CONSUMES
+
+[Guids]
+  gEfiEventReadyToBootGuid                ## CONSUMES ## Event
+
+[Depex]
+  gEfiCpuArchProtocolGuid

@@ -1,0 +1,50 @@
+## @file
+#  Copyright (c) 2026 Ko_KO_CHICKEN
+#  SPDX-License-Identifier: GPL-2.0-only
+#
+#  KlimtUsbDxe v4.1（USB2）——usb0 bring-up；交接保留 USB 給 Windows；開 OTG 時關 SC858x IBUS UCP（防暫停電流斷 VBUS）；
+#  可選三段 VBUS 自我測試（KLIMT_USB_VBUS_TEST）。
+#  絕不在外部 VBUS 存在時供電；對方拔除即關 OTG；ExitBootServices 關 OTG 並還原 Rd。
+##
+[Defines]
+  INF_VERSION                    = 0x00010005
+  BASE_NAME                      = KlimtUsbDxe
+  FILE_GUID                      = 2f8a6c41-93b7-4e0d-a1c6-5d74e9b3f218
+  MODULE_TYPE                    = DXE_DRIVER
+  VERSION_STRING                 = 4.1
+  ENTRY_POINT                    = KlimtUsbDxeEntry
+
+[Sources]
+  KlimtUsbDxe.c
+
+[Packages]
+  MdePkg/MdePkg.dec
+  MdeModulePkg/MdeModulePkg.dec
+  KlimtPkg/KlimtPkg.dec
+
+[LibraryClasses]
+  BaseLib
+  BaseMemoryLib
+  DebugLib
+  IoLib
+  PrintLib
+  UefiBootServicesTableLib
+  UefiDriverEntryPoint
+  KlimtI2cLib
+  NonDiscoverableDeviceRegistrationLib
+
+[Guids]
+  gEfiEventReadyToBootGuid                  ## CONSUMES ## Event
+  gEfiEventExitBootServicesGuid             ## CONSUMES ## Event
+  gEfiFileInfoGuid                          ## CONSUMES
+
+[Protocols]
+  gEfiUsbIoProtocolGuid                     ## CONSUMES
+  gEfiBlockIoProtocolGuid                   ## CONSUMES
+  gEfiSimpleFileSystemProtocolGuid          ## CONSUMES
+  gEfiDevicePathProtocolGuid                ## CONSUMES
+  gEfiUsb2HcProtocolGuid                    ## CONSUMES
+  gEfiPciIoProtocolGuid                     ## CONSUMES
+
+[Depex]
+  gEfiCpuArchProtocolGuid

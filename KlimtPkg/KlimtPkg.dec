@@ -1,0 +1,12 @@
+## @file
+#  Copyright (c) 2026 Ko_KO_CHICKEN
+#  SPDX-License-Identifier: GPL-2.0-only
+#
+[Defines]
+  DEC_SPECIFICATION = 0x00010005
+  PACKAGE_NAME      = KlimtPkg
+  PACKAGE_GUID      = 6e80d380-2479-485d-be0e-3c80559636ee
+  PACKAGE_VERSION   = 0.1
+
+[Includes]
+  Include

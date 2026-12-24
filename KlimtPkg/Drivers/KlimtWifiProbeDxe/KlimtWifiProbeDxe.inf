@@ -1,0 +1,46 @@
+## @file
+#  Copyright (c) 2026 Ko_KO_CHICKEN
+#  SPDX-License-Identifier: GPL-2.0-only
+#
+#  KlimtWifiProbeDxe v0.22 —— klimt（MT6991）Wi-Fi（MT6653／PCIe0）bring-up 探針：
+#  WF1 唯讀快照＋WF2 上電與 PCIe0 鏈路＋WF3 BAR 定址／driver own＋WF4 WFDMA 傾印；RTB 回呼內同步執行，跑完即收電；不讀 efuse；WF5 MT6653 WFDMA＋PATCH_SEMA；WF6 從 FV 取 patch 檔做 ROM patch 下載；WF8 從 FAT 磁碟區 \klimt\wifi\ 讀 PHY／N9 RAM 下載並啟動韌體；WF0 找不到時自動從 USB 隨身碟搬到 ESP；WF12 國碼＋NVRAM 下發；WF13 成功時保持上電並把 DMA/EMI 交接給 Windows（KWH1 v2：TX0／RX4 資料環）；v0.21 加 PHY action（COM_FEM＋CAL）；v0.22 第一個 PHY action 改送原廠 connfem SKU 封包（V2）、韌體 log 解碼、DMASHDL 初始化。
+##
+
+[Defines]
+  INF_VERSION                    = 0x00010005
+  BASE_NAME                      = KlimtWifiProbeDxe
+  FILE_GUID                      = 6DCF5517-2956-4F4A-9DC0-074BBDD7FA3B
+  MODULE_TYPE                    = DXE_DRIVER
+  VERSION_STRING                 = 0.22
+  ENTRY_POINT                    = KlimtWifiProbeDxeEntry
+
+[Sources]
+  KlimtWifiProbeDxe.c
+
+[Packages]
+  MdePkg/MdePkg.dec
+  KlimtPkg/KlimtPkg.dec
+
+[LibraryClasses]
+  UefiDriverEntryPoint
+  UefiBootServicesTableLib
+  BaseLib
+  BaseMemoryLib
+  IoLib
+  PrintLib
+  TimerLib
+  CacheMaintenanceLib
+  DxeServicesLib
+  MemoryAllocationLib
+
+[Guids]
+  gEfiEventReadyToBootGuid
+  gEfiEventExitBootServicesGuid
+  gEfiFileInfoGuid
+
+[Protocols]
+  gEfiSimpleFileSystemProtocolGuid
+  gEfiBlockIoProtocolGuid
+
+[Depex]
+  TRUE

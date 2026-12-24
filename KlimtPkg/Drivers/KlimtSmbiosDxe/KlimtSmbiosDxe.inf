@@ -1,0 +1,37 @@
+## @file
+#  Copyright (c) 2026 Ko_KO_CHICKEN
+#  SPDX-License-Identifier: GPL-2.0-only
+#
+#  KlimtSmbiosDxe v0.2 - SMBIOS Type 0/1/2/3/4/16/17 for klimt (MediaTek Dimensity 9400+ / MT6991, Xiaomi 15T Pro).
+##
+[Defines]
+  INF_VERSION                    = 0x00010005
+  BASE_NAME                      = KlimtSmbiosDxe
+  FILE_GUID                      = 9FAB623D-7E5F-46E0-ACDC-AE598524BEFE
+  MODULE_TYPE                    = DXE_DRIVER
+  VERSION_STRING                 = 0.2
+  ENTRY_POINT                    = KlimtSmbiosDxeEntry
+
+[Sources]
+  KlimtSmbiosDxe.c
+
+[Packages]
+  MdePkg/MdePkg.dec
+  KlimtPkg/KlimtPkg.dec
+
+[LibraryClasses]
+  UefiDriverEntryPoint
+  UefiBootServicesTableLib
+  BaseLib
+  BaseMemoryLib
+  MemoryAllocationLib
+  PrintLib
+
+[Guids]
+  gEfiEventReadyToBootGuid
+
+[Protocols]
+  gEfiSmbiosProtocolGuid
+
+[Depex]
+  gEfiSmbiosProtocolGuid

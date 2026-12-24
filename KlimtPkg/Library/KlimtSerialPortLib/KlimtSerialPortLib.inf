@@ -1,0 +1,31 @@
+#/* @file
+#  Copyright (c) 2026 Ko_KO_CHICKEN
+#  SPDX-License-Identifier: GPL-2.0-only
+#
+#  KlimtSerialPortLib —— klimt / MT6991 UART0 的最小 SerialPortLib
+#
+#  取代 MdeModulePkg/Library/BaseSerialPortLib16550,差別在於本版
+#  只依賴 IoLib,不需要 PciLib / PlatformHookLib / PciExpressLib,
+#  也不會重設 baud rate。
+#
+#  FILE_GUID 請自己跑 uuidgen 換掉。
+#*/
+
+[Defines]
+  INF_VERSION                    = 0x0001001A
+  BASE_NAME                      = KlimtSerialPortLib
+  FILE_GUID                      = 54199a91-b608-46f7-be97-50930768be20
+  MODULE_TYPE                    = BASE
+  VERSION_STRING                 = 1.0
+  LIBRARY_CLASS                  = SerialPortLib
+
+[Sources]
+  KlimtSerialPortLib.c
+
+[Packages]
+  MdePkg/MdePkg.dec
+  KlimtPkg/KlimtPkg.dec
+
+[LibraryClasses]
+  BaseLib
+  IoLib

@@ -1,0 +1,61 @@
+#/* @file
+#  Copyright (c) 2026 Ko_KO_CHICKEN
+#  SPDX-License-Identifier: GPL-2.0-only
+#
+#  KlimtWdtDxe —— 停用 MTK 看門狗的 DXE 驅動(兼進度探針)
+#
+#  FILE_GUID 若是新建請跑 uuidgen;沿用舊檔的話保留原本那組即可。
+#*/
+
+[Defines]
+  INF_VERSION                    = 0x0001001B
+  BASE_NAME                      = KlimtWdtDxe
+  FILE_GUID                      = 0aa912e9-6258-4974-86b9-fd789244d4a6
+  MODULE_TYPE                    = DXE_DRIVER
+  VERSION_STRING                 = 2.2
+  ENTRY_POINT                    = KlimtWdtDxeEntry
+
+[Sources]
+  KlimtWdtDxe_v2_2.c
+
+[Packages]
+  MdePkg/MdePkg.dec
+  ArmPkg/ArmPkg.dec
+  EmbeddedPkg/EmbeddedPkg.dec
+  KlimtPkg/KlimtPkg.dec
+
+[LibraryClasses]
+  BaseLib
+  DebugLib
+  IoLib
+  UefiBootServicesTableLib
+  UefiDriverEntryPoint
+
+[Guids]
+  gEfiEndOfDxeEventGroupGuid            ## CONSUMES ## Event
+  gEfiEventReadyToBootGuid              ## CONSUMES ## Event
+
+[Protocols]
+  gEfiCpuArchProtocolGuid               ## CONSUMES
+  gEfiResetArchProtocolGuid
+  gFdtClientProtocolGuid                ## CONSUMES
+  gHardwareInterruptProtocolGuid        ## CONSUMES
+  gEfiTimerArchProtocolGuid             ## CONSUMES
+  gEfiVariableArchProtocolGuid          ## CONSUMES
+  gEfiRealTimeClockArchProtocolGuid     ## CONSUMES
+
+#
+# 二分用:指定哪個 Architectural Protocol,就是在測「它有沒有被產出來」。
+# 卡住 = 有(其提供者成功),重啟 = 沒有。
+#
+# 候選(大致依派發順序):
+#   TRUE                              無條件,第一輪就派發
+#   gEfiCpuArchProtocolGuid           CpuDxe
+#   gEfiTimerArchProtocolGuid         TimerDxe   <- 目前測這個
+#   gEfiVariableArchProtocolGuid      VariableRuntimeDxe(需要 NOR flash)
+#   gEfiRealTimeClockArchProtocolGuid RealTimeClockRuntimeDxe(需要 PL031)
+#
+# 也可以用 AND 串起來一次測多個。
+#
+[Depex]
+  gHardwareInterruptProtocolGuid

@@ -1,0 +1,47 @@
+## @file
+#  Copyright (c) 2026 Ko_KO_CHICKEN
+#  SPDX-License-Identifier: GPL-2.0-only
+#
+#  KlimtHighMemDxe v1.1（第 B 階段）—— 全部可用 RAM 加入系統記憶體＋DMA 驗證。
+##
+[Defines]
+  INF_VERSION                    = 0x00010005
+  BASE_NAME                      = KlimtHighMemDxe
+  FILE_GUID                      = 7E3A41C8-2D95-4B6F-A0E7-58C1D29F3B64
+  MODULE_TYPE                    = DXE_DRIVER
+  VERSION_STRING                 = 1.1
+  ENTRY_POINT                    = KlimtHighMemDxeEntry
+
+[Sources]
+  KlimtHighMemDxe.c
+
+[Packages]
+  MdePkg/MdePkg.dec
+  MdeModulePkg/MdeModulePkg.dec
+  EmbeddedPkg/EmbeddedPkg.dec
+  KlimtPkg/KlimtPkg.dec
+
+[LibraryClasses]
+  UefiDriverEntryPoint
+  UefiBootServicesTableLib
+  DxeServicesTableLib
+  MemoryAllocationLib
+  HobLib
+  FdtLib
+  BaseLib
+  BaseMemoryLib
+  PrintLib
+  DebugLib
+
+[Protocols]
+  gEfiCpuArchProtocolGuid               ## CONSUMES
+  gEfiBlockIoProtocolGuid               ## CONSUMES
+  gEfiDevicePathProtocolGuid            ## CONSUMES
+  gEfiPciIoProtocolGuid                 ## CONSUMES
+
+[Guids]
+  gFdtHobGuid                           ## CONSUMES
+  gEfiEventReadyToBootGuid              ## CONSUMES
+
+[Depex]
+  gEfiCpuArchProtocolGuid

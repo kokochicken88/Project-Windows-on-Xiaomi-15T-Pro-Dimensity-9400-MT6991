@@ -1,0 +1,25 @@
+## @file
+#  Copyright (c) 2026 Ko_KO_CHICKEN
+#  SPDX-License-Identifier: GPL-2.0-only
+#
+#  KlimtI2cLib——MT6991 I2C（FIFO 輪詢，逆向自 LK mtk_i2c_write_read）。供 USB（SC858x）、之後鏡頭／喇叭／麥克風共用。
+##
+[Defines]
+  INF_VERSION                    = 0x00010005
+  BASE_NAME                      = KlimtI2cLib
+  FILE_GUID                      = 8d1f4c2a-5b3e-4f7a-9c61-2e0b7d4a9f15
+  MODULE_TYPE                    = BASE
+  VERSION_STRING                 = 1.4
+  LIBRARY_CLASS                  = KlimtI2cLib
+
+[Sources]
+  KlimtI2cLib.c
+
+[Packages]
+  MdePkg/MdePkg.dec
+  KlimtPkg/KlimtPkg.dec
+
+[LibraryClasses]
+  BaseLib
+  IoLib
+  UefiBootServicesTableLib

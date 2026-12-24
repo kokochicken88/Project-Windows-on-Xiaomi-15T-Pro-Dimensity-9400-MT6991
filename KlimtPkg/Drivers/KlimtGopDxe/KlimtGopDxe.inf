@@ -1,0 +1,64 @@
+## @file
+#  Copyright (c) 2026 Ko_KO_CHICKEN
+#  SPDX-License-Identifier: GPL-2.0-only
+#
+#  KlimtGopDxe — MT6991 (klimt / Xiaomi 15T Pro) UEFI Graphics Output Protocol.
+#
+#  由兩顆已實機驗證的 GOP 映像反編譯還原。把 KlimtDisplayDxe 證實可行的送幀
+#  配方（mmsys mutex + DSI write_memory_start）包成標準 GOP，並附帶：
+#    · 33ms 週期送幀 timer（command mode 面板不會自己更新）
+#    · vendor device path 與 GOP 同 handle 安裝（GraphicsConsoleDxe 需要）
+#    · 自我診斷文字環 + ConOut 變數自我修補
+#
+#  注意：與 KlimtDisplayDxe 二選一，不要同時掛進 FV。
+#
+#  FILE_GUID 沿用已實機驗證的 klimt-m4v6-fix2-boot.img 裡同名模組的 FFS GUID
+#  （索引 23），讓本模組成為它的原位替代品，方便 checkfd 對照。
+##
+
+[Defines]
+  INF_VERSION                    = 0x0001001B
+  BASE_NAME                      = KlimtGopDxe
+  FILE_GUID                      = d150b71c-815a-4949-a32a-a697335e3a63
+  MODULE_TYPE                    = DXE_DRIVER
+  VERSION_STRING                 = 9.5
+  ENTRY_POINT                    = KlimtGopDxeEntry
+
+[Sources]
+  KlimtGopDxe.c
+  KlimtGopFont.h
+
+[Packages]
+  MdePkg/MdePkg.dec
+  MdeModulePkg/MdeModulePkg.dec
+  KlimtPkg/KlimtPkg.dec
+
+[LibraryClasses]
+  ArmLib
+  BaseLib
+  BaseMemoryLib
+  DebugLib
+  IoLib
+  MemoryAllocationLib
+  PrintLib
+  UefiBootServicesTableLib
+  UefiDriverEntryPoint
+  UefiRuntimeServicesTableLib
+
+[Guids]
+  gEfiEndOfDxeEventGroupGuid            ## CONSUMES ## Event
+  gEfiEventReadyToBootGuid              ## CONSUMES ## Event
+  gEfiGlobalVariableGuid                ## CONSUMES ## Variable:L"ConOut"
+  gEfiConsoleOutDeviceGuid              ## CONSUMES ## Notify
+  gEfiStandardErrorDeviceGuid           ## CONSUMES ## Notify
+
+[Protocols]
+  gEfiGraphicsOutputProtocolGuid        ## PRODUCES
+  gEfiDevicePathProtocolGuid            ## PRODUCES
+  gEfiSimpleTextOutProtocolGuid         ## CONSUMES
+  gEfiLoadedImageProtocolGuid           ## CONSUMES
+  gEfiSimpleFileSystemProtocolGuid      ## CONSUMES  # V8.9 log.txt
+  gEfiBlockIoProtocolGuid               ## CONSUMES  # V8.9 略過唯讀媒體
+
+[Depex]
+  TRUE

@@ -1,0 +1,40 @@
+## @file
+#  Copyright (c) 2026 Ko_KO_CHICKEN
+#  SPDX-License-Identifier: GPL-2.0-only
+#
+#  KlimtAudProbeDxe v0.13 —— 音訊引擎（喇叭／麥克風）；測試由 Boot Menu 經 KLIMT_AUDIO_PROTOCOL rev 2 呼叫，不再用音量＋觸發。
+##
+[Defines]
+  INF_VERSION                    = 0x00010005
+  BASE_NAME                      = KlimtAudProbeDxe
+  FILE_GUID                      = A1D47C30-6E92-4B5A-8F13-27C9E58B0D46
+  MODULE_TYPE                    = DXE_DRIVER
+  VERSION_STRING                 = 0.13
+  ENTRY_POINT                    = KlimtAudProbeDxeEntry
+
+[Sources]
+  KlimtAudProbeDxe.c
+
+[Packages]
+  MdePkg/MdePkg.dec
+  KlimtPkg/KlimtPkg.dec
+
+[LibraryClasses]
+  UefiDriverEntryPoint
+  UefiBootServicesTableLib
+  BaseLib
+  BaseMemoryLib
+  IoLib
+  PrintLib
+  DebugLib
+  KlimtI2cLib
+  MemoryAllocationLib
+
+[Protocols]
+  gEfiSimpleFileSystemProtocolGuid      ## CONSUMES
+
+[Guids]
+  gEfiEventReadyToBootGuid              ## CONSUMES
+
+[Depex]
+  TRUE

@@ -1,0 +1,59 @@
+## @file
+#  Copyright (c) 2026 Ko_KO_CHICKEN
+#  SPDX-License-Identifier: GPL-2.0-only
+#
+#  KlimtTouchDxe — MT6991（klimt）觸控驅動 TP2（Goodix GT9916K over SPI6）。
+#
+#  RTB 後 10 秒：前置檢查（時脈/SPMI 對照組符合 TP1 實測才繼續）→ SPMI 開兩軌電源
+#  （白名單 0x1B87/0x1C23、只動 bit0、讀回核對）→ GPIO3 reset 序列 → SPI6 初始化
+#  → Goodix dev_confirm/讀版本/讀 IC info 解 touch_data_addr → 10 ms 週期輪詢座標，
+#  用 GOP Blt 在觸點畫點。全程 IE=0、輪詢皆有逾時。狀態走 KlimtDiag PrintLine。
+#  v1.1：SPI 序列逐指令對照 spi-mt65xx（MSB-first、unprepare RST、0x68），
+#  事件一次讀滿 10 點、不以 INT 準位當閘門、輪詢斷路器。
+#  v1.2：補回 transfer_one 開頭的 CFG3(0x40)=0（全雙工），順序照廠商。
+#  v1.8：實機 v1.7 hc=0 pc=0、多指 5 點正常 → 正式啟用事件表頭/座標 checksum 過濾（錯則不清、下輪重讀，
+#        同筆連 3 次錯才丟棄並清除）。
+#  v1.7：IC 重置後重送座標模式命令；INT 低 1 s 無事件自動重切；事件/座標 checksum 統計（不丟棄）；
+#        ExitBootServices 停輪詢；0 點事件顯示 release。
+#  v1.6：實機 v1.5 SYNC0 INT 0->0、事件區恆 0 → 逆出小米 HTC（THP）原始幀模式；讀清 frame 區，
+#        照 goodix_htc_enable(0) 送 0x90{01,00}＋0x91{01} 切回座標回報。
+#  v1.5：實機 v1.4 輪詢 2 分鐘 status 恆 0、INT 恆 0 → 照主線 goodix_berlin_irq 在 INT 舉著時
+#        無條件寫 0 清除；輪詢前先清一次並印 INT 前後；處理 request reset。
+#  v1.4：實機證實跨塊續傳資料錯（split-vs-multi DIFF@26/28）→ 拿掉對照讀；IC info checksum
+#        不符即停；輪詢照上游任何事件都清、印觸控/事件/統計。
+#  v1.3：實機跨 FIFO 塊資料可疑 → 所有讀改成 ≤24 B 分段單塊；版本/IC info 兩法對照並印診斷。
+##
+
+[Defines]
+  INF_VERSION                    = 0x0001001B
+  BASE_NAME                      = KlimtTouchDxe
+  FILE_GUID                      = 2d7e4f19-6a3c-4b8e-9f21-5c8d47a6be03
+  MODULE_TYPE                    = DXE_DRIVER
+  VERSION_STRING                 = 2.0
+  ENTRY_POINT                    = KlimtTouchDxeEntry
+
+[Sources]
+  KlimtTouchDxe.c
+
+[Packages]
+  MdePkg/MdePkg.dec
+  KlimtPkg/KlimtPkg.dec
+
+[LibraryClasses]
+  BaseLib
+  BaseMemoryLib
+  DebugLib
+  IoLib
+  PrintLib
+  UefiBootServicesTableLib
+  UefiDriverEntryPoint
+
+[Protocols]
+  gEfiGraphicsOutputProtocolGuid            ## CONSUMES
+
+[Guids]
+  gEfiEventReadyToBootGuid                  ## CONSUMES ## Event
+  gEfiEventExitBootServicesGuid             ## CONSUMES ## Event
+
+[Depex]
+  gEfiCpuArchProtocolGuid

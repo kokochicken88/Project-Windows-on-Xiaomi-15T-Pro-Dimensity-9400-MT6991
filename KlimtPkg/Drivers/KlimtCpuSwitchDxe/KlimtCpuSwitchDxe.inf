@@ -1,0 +1,44 @@
+## @file
+#  Copyright (c) 2026 Ko_KO_CHICKEN
+#  SPDX-License-Identifier: GPL-2.0-only
+#
+#  KlimtCpuSwitchDxe v0.1 —— 把執行中的 UEFI 從 cpu0（A720）搬到 cpu7（X925），Windows 因此在 X925 上開機。
+##
+[Defines]
+  INF_VERSION                    = 0x00010005
+  BASE_NAME                      = KlimtCpuSwitchDxe
+  FILE_GUID                      = 3D7A5C21-8E4F-4B19-9C62-1F0A7E5D3B84
+  MODULE_TYPE                    = DXE_DRIVER
+  VERSION_STRING                 = 0.2
+  ENTRY_POINT                    = KlimtCpuSwitchDxeEntry
+
+[Sources]
+  KlimtCpuSwitchDxe.c
+
+[Sources.AARCH64]
+  KlimtCpuSwitchAsm.S
+
+[Packages]
+  MdePkg/MdePkg.dec
+  EmbeddedPkg/EmbeddedPkg.dec
+  KlimtPkg/KlimtPkg.dec
+
+[LibraryClasses]
+  UefiDriverEntryPoint
+  UefiBootServicesTableLib
+  BaseLib
+  BaseMemoryLib
+  IoLib
+  PrintLib
+  TimerLib
+
+[Guids]
+  gEfiEventReadyToBootGuid
+
+[Protocols]
+  gHardwareInterruptProtocolGuid
+  gEfiTimerArchProtocolGuid
+  gEfiCpuArchProtocolGuid
+
+[Depex]
+  gEfiCpuArchProtocolGuid AND gHardwareInterruptProtocolGuid AND gEfiTimerArchProtocolGuid

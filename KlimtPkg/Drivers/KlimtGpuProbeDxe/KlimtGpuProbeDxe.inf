@@ -1,0 +1,42 @@
+## @file
+#  Copyright (c) 2026 Ko_KO_CHICKEN
+#  SPDX-License-Identifier: GPL-2.0-only
+#
+#  KlimtGpuProbeDxe v0.9 - gpu9: G2-G4 self-test, GPR13 hand-back, ACPI GPU0 gate for KlimtGpu.sys.
+##
+[Defines]
+  INF_VERSION                    = 0x00010005
+  BASE_NAME                      = KlimtGpuProbeDxe
+  FILE_GUID                      = 365CEB0B-45A7-496D-9961-ED2ECCFB0F93
+  MODULE_TYPE                    = DXE_DRIVER
+  VERSION_STRING                 = 0.9
+  ENTRY_POINT                    = KlimtGpuProbeDxeEntry
+
+[Sources]
+  KlimtGpuProbeDxe.c
+
+[Packages]
+  MdePkg/MdePkg.dec
+  KlimtPkg/KlimtPkg.dec
+
+[LibraryClasses]
+  UefiDriverEntryPoint
+  UefiBootServicesTableLib
+  BaseLib
+  BaseMemoryLib
+  IoLib
+  PrintLib
+  MemoryAllocationLib
+  CacheMaintenanceLib
+  TimerLib
+  DxeServicesTableLib
+
+[Guids]
+  gEfiEventReadyToBootGuid
+  gEfiFileInfoGuid
+
+[Protocols]
+  gEfiSimpleFileSystemProtocolGuid
+
+[Depex]
+  TRUE

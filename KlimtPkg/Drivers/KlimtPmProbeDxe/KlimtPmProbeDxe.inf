@@ -1,0 +1,39 @@
+## @file
+#  Copyright (c) 2026 Ko_KO_CHICKEN
+#  SPDX-License-Identifier: GPL-2.0-only
+#
+#  KlimtPmProbeDxe v0.6 —— klimt CPU／DRAM 電源調度唯讀探針（PM1）。
+##
+[Defines]
+  INF_VERSION                    = 0x00010005
+  BASE_NAME                      = KlimtPmProbeDxe
+  FILE_GUID                      = 4C9B2E71-6A3D-4F58-B1C0-7E2D95A84F13
+  MODULE_TYPE                    = DXE_DRIVER
+  VERSION_STRING                 = 0.8
+  ENTRY_POINT                    = KlimtPmProbeDxeEntry
+
+[Sources]
+  KlimtPmProbeDxe.c
+
+[Packages]
+  MdePkg/MdePkg.dec
+  KlimtPkg/KlimtPkg.dec
+
+[LibraryClasses]
+  UefiDriverEntryPoint
+  UefiBootServicesTableLib
+  BaseLib
+  BaseMemoryLib
+  IoLib
+  DevicePathLib
+  MemoryAllocationLib
+  PrintLib
+
+[Protocols]
+  gEfiBlockIoProtocolGuid
+
+[Guids]
+  gEfiEventReadyToBootGuid
+
+[Depex]
+  TRUE
