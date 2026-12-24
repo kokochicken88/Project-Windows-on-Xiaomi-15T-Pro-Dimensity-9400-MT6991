@@ -4,11 +4,11 @@ UEFI firmware (EDK II) for running Windows on ARM on bare metal on the **Xiaomi 
 
 [繁體中文](#繁體中文)
 
-This repository holds the **EDK II part**: the platform package `KlimtPkg` and its build tools. The Windows drivers will follow later.
+This repository holds the **EDK II part**: the platform package `KlimtPkg` and its build tools. The Windows drivers will be published soon.
 
 ## Read this first
 
-- **Only for the Xiaomi 15T Pro (`klimt`) with an unlocked bootloader.** Developed on one phone with firmware OS2.0.201.0. Other versions are untested; other phones will not work.
+- **Only for the Xiaomi 15T Pro (`klimt`) with an unlocked bootloader.** Developed on one phone with firmware OS2.0.201.0. Other versions are not guaranteed to work.
 - **Flash only the `boot` partition of a slot you can restore, and back up first.** Never flash `lk`, `tee`, `gz`, `preloader` or any other boot-chain partition. We know of no public tool that can recover this chip if those are damaged.
 - The phone's storage is writable from the UEFI Shell in this image. A wrong command there can destroy Android or your data.
 - The Cortex-X925 is requested at up to 3.73 GHz and gets hot. Lower it in Boot Menu → CPU Configuration. The Overclock page is experimental.
@@ -86,11 +86,11 @@ Issues and test reports are welcome. Pull requests are not merged for now, becau
 
 在 **小米 15T Pro**（`klimt`，聯發科天璣 9400+／MT6991）上裸機執行 Windows on ARM 的 UEFI 韌體，基於 EDK II。
 
-這個倉庫是 **EDK II 部分**：平台套件 `KlimtPkg` 和建置工具。Windows 驅動程式之後再公開。
+這個倉庫是 **EDK II 部分**：平台套件 `KlimtPkg` 和建置工具。Windows 驅動程式稍後公開。
 
 ### 使用前必讀
 
-- **只適用於已解鎖 bootloader 的小米 15T Pro（`klimt`）。** 只在一支 OS2.0.201.0 的手機上開發；其他版本沒測過，其他手機不能用。
+- **只適用於已解鎖 bootloader 的小米 15T Pro（`klimt`）。** 只在一支 OS2.0.201.0 的手機上開發；其他版本不保證正常運行。
 - **只刷你能還原的那個槽的 `boot`，而且先備份。** 絕對不要刷 `lk`、`tee`、`gz`、`preloader` 或任何開機鏈分割區，壞掉後目前沒有已知的公開工具能救回來。
 - 映像裡的 UEFI Shell 可以寫入手機儲存空間，指令打錯可能毀掉 Android 或你的資料。
 - Cortex-X925 最高請求 3.73 GHz，會燙。可在 Boot Menu → CPU Configuration 調低。Overclock 頁是實驗功能。
