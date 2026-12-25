@@ -1,0 +1,52 @@
+; SPDX-License-Identifier: GPL-2.0-only
+; Copyright (c) 2026 Ko_KO_CHICKEN
+; KlimtUfs.inf v0.7 (2026-11-14) - klimt (MT6991) UFS host controller, own Storport miniport (no storufs).
+; Takes over the link UEFI KlimtUfsDxe v6.3 hands over live at ExitBootServices (HCE=1, HS-G5, device initialized).
+[Version]
+Signature   = "$WINDOWS NT$"
+Class       = SCSIAdapter
+ClassGUID   = {4D36E97B-E325-11CE-BFC1-08002BE10318}
+Provider    = %ProviderName%
+DriverVer   = 11/14/2026,0.7.0.0
+CatalogFile = KlimtUfs.cat
+PnpLockdown = 1
+
+[DestinationDirs]
+DefaultDestDir = 12
+
+[SourceDisksNames]
+1 = %DiskName%
+
+[SourceDisksFiles]
+KlimtUfs.sys = 1
+
+[Manufacturer]
+%ProviderName% = KlimtUfs, NTarm64
+
+[KlimtUfs.NTarm64]
+%KUfs.DeviceDesc% = KUfs_Inst, ACPI\KLMT0003
+
+[KUfs_Inst.NT]
+CopyFiles = KUfs_Files
+
+[KUfs_Files]
+KlimtUfs.sys
+
+[KUfs_Inst.NT.Services]
+AddService = KlimtUfs, 0x00000002, KUfs_Service
+
+[KUfs_Service]
+ServiceType    = 1
+StartType      = 0
+ErrorControl   = 1
+ServiceBinary  = %12%\KlimtUfs.sys
+LoadOrderGroup = SCSI Miniport
+AddReg         = KUfs_ServiceReg
+
+[KUfs_ServiceReg]
+HKR, "Parameters", "BusType", 0x00010001, 0x00000013
+
+[Strings]
+ProviderName     = "klimt WoA"
+DiskName         = "klimt UFS driver disk"
+KUfs.DeviceDesc  = "klimt UFS Host Controller (KlimtUfs)"

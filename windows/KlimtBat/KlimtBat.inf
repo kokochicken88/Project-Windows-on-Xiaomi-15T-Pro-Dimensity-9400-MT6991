@@ -1,0 +1,72 @@
+; SPDX-License-Identifier: GPL-2.0-only
+; Copyright (c) 2026 Ko_KO_CHICKEN
+;
+; KlimtBat.inf (v0.1) - TI BQ28Z610 battery miniclass driver over MT6991 I2C10
+; for Xiaomi 15T Pro "klimt" (Windows on ARM, pIMP project).
+; Root-enumerated (Root\KlimtBat): no UEFI/ACPI table changes required.
+;
+[Version]
+Signature   = "$WINDOWS NT$"
+Class       = Battery
+ClassGuid   = {72631e54-78a4-11d0-bcf7-00aa00b7b32a}
+Provider    = %ProviderName%
+DriverVer   = 11/28/2026,0.1.0.0
+CatalogFile = klimtbat.cat
+PnpLockdown = 1
+
+[DestinationDirs]
+DefaultDestDir = 13
+
+[SourceDisksNames]
+1 = %DiskName%,,,""
+
+[SourceDisksFiles]
+KlimtBat.sys = 1
+
+[Manufacturer]
+%ProviderName% = Klimt,NTarm64.10.0...19041
+
+[Klimt.NTarm64.10.0...19041]
+%KlimtBat.DeviceDesc% = KlimtBat_Inst, Root\KlimtBat
+
+[KlimtBat_Inst.NT]
+CopyFiles = KlimtBat_Files
+AddReg    = KlimtBat_AddReg
+Include   = battery.inf
+Needs     = Battery_Inst
+
+[KlimtBat_Files]
+KlimtBat.sys
+
+[KlimtBat_AddReg]
+HKR,, PowerSourceType, 0x00000001, 00,00,00,00
+
+[KlimtBat_Inst.NT.Services]
+AddService = KlimtBat, 0x00000002, KlimtBat_Service
+
+[KlimtBat_Service]
+DisplayName   = %KlimtBat.SvcDesc%
+ServiceType   = 1
+StartType     = 3
+ErrorControl  = 0
+ServiceBinary = %13%\KlimtBat.sys
+AddReg        = KlimtBat_Parameters
+
+[KlimtBat_Parameters]
+HKR, Parameters, Mode,         0x00010003, 2
+HKR, Parameters, NominalMv,    0x00010003, 3900
+HKR, Parameters, UseRs,        0x00010003, 0
+HKR, Parameters, GuardTrips,   0x00010001, 0
+HKR, Parameters, GuardRunning, 0x00010001, 0
+
+[KlimtBat_Inst.NT.Wdf]
+KmdfService = KlimtBat, KlimtBat_WdfSect
+
+[KlimtBat_WdfSect]
+KmdfLibraryVersion = 1.15
+
+[Strings]
+ProviderName        = "klimt WoA (pIMP)"
+DiskName            = "KlimtBat install disk"
+KlimtBat.DeviceDesc = "TI BQ28Z610 Battery (klimt I2C10)"
+KlimtBat.SvcDesc    = "KlimtBat BQ28Z610 Battery Miniclass Driver"

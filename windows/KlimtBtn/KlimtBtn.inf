@@ -1,0 +1,63 @@
+; SPDX-License-Identifier: GPL-2.0-only
+; Copyright (c) 2026 Ko_KO_CHICKEN
+;
+; KlimtBtn.inf v0.1 - Xiaomi 15T Pro "klimt" (MT6991) Physical Buttons & Rear Torch (VHF)
+; Root-enumerated (Root\KlimtBtn) with vhf.sys LowerFilter; zero ACPI/DSDT changes required.
+;
+[Version]
+Signature   = "$WINDOWS NT$"
+Class       = HIDClass
+ClassGuid   = {745a17a0-74d3-11d0-b6fe-00a0c90f57da}
+Provider    = %ProviderName%
+CatalogFile = klimtbtn.cat
+DriverVer   = 12/03/2026,0.1.0.0
+PnpLockdown = 1
+
+[DestinationDirs]
+DefaultDestDir = 13
+
+[SourceDisksNames]
+1 = %DiskName%,,,""
+
+[SourceDisksFiles]
+KlimtBtn.sys = 1
+
+[Manufacturer]
+%ProviderName% = Klimt,NTarm64.10.0...19041
+
+[Klimt.NTarm64.10.0...19041]
+%DeviceDesc% = KlimtBtn_Inst, Root\KlimtBtn
+
+[KlimtBtn_Inst.NT]
+CopyFiles = KlimtBtn_CopyFiles
+
+[KlimtBtn_CopyFiles]
+KlimtBtn.sys
+
+[KlimtBtn_Inst.NT.HW]
+AddReg = KlimtBtn_HW_AddReg
+
+[KlimtBtn_HW_AddReg]
+HKR,,"LowerFilters",0x00010000,"vhf"
+
+[KlimtBtn_Inst.NT.Services]
+AddService = KlimtBtn,0x00000002,KlimtBtn_Service
+
+[KlimtBtn_Service]
+DisplayName   = %ServiceDesc%
+ServiceType   = 1
+StartType     = 3
+ErrorControl  = 1
+ServiceBinary = %13%\KlimtBtn.sys
+
+[KlimtBtn_Inst.NT.Wdf]
+KmdfService = KlimtBtn, KlimtBtn_wdfsect
+
+[KlimtBtn_wdfsect]
+KmdfLibraryVersion = 1.15
+
+[Strings]
+ProviderName = "klimt WoA"
+DiskName     = "KlimtBtn Installation Disk"
+DeviceDesc   = "klimt Physical Buttons and Rear Torch (VHF)"
+ServiceDesc  = "klimt Physical Buttons and MT6379 Torch Driver"

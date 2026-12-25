@@ -1,0 +1,63 @@
+; SPDX-License-Identifier: GPL-2.0-only
+; Copyright (c) 2026 Ko_KO_CHICKEN
+;
+; KlimtTouch.inf v0.2r (2026-10-23, TargetOSVersion 10.0...19041 for DIRID 13) - klimt (Xiaomi 15T Pro / MT6991) Goodix GT9916K touch over SPI6 -> VHF HID touch screen
+; ACPI\KLMT0001 (\_SB.TCH0, KlimtAcpiDxe v0.6). vhf.sys is required as lower filter (Virtual HID Framework source driver).
+;
+[Version]
+Signature   = "$WINDOWS NT$"
+Class       = HIDClass
+ClassGuid   = {745a17a0-74d3-11d0-b6fe-00a0c90f57da}
+Provider    = %ProviderName%
+CatalogFile = KlimtTouch.cat
+DriverVer   = 10/23/2026,0.2.1.0
+PnpLockdown = 1
+
+[DestinationDirs]
+DefaultDestDir = 13
+
+[SourceDisksNames]
+1 = %DiskName%,,,""
+
+[SourceDisksFiles]
+KlimtTouch.sys = 1
+
+[Manufacturer]
+%ProviderName% = Klimt,NTarm64.10.0...19041
+
+[Klimt.NTarm64.10.0...19041]
+%DeviceDesc% = KlimtTouch_Inst, ACPI\KLMT0001
+
+[KlimtTouch_Inst.NT]
+CopyFiles = KlimtTouch_CopyFiles
+
+[KlimtTouch_CopyFiles]
+KlimtTouch.sys
+
+[KlimtTouch_Inst.NT.HW]
+AddReg = KlimtTouch_HW_AddReg
+
+[KlimtTouch_HW_AddReg]
+HKR,,"LowerFilters",0x00010000,"vhf"
+
+[KlimtTouch_Inst.NT.Services]
+AddService = KlimtTouch,0x00000002,KlimtTouch_Service
+
+[KlimtTouch_Service]
+DisplayName   = %ServiceDesc%
+ServiceType   = 1
+StartType     = 3
+ErrorControl  = 1
+ServiceBinary = %13%\KlimtTouch.sys
+
+[KlimtTouch_Inst.NT.Wdf]
+KmdfService = KlimtTouch, KlimtTouch_wdfsect
+
+[KlimtTouch_wdfsect]
+KmdfLibraryVersion = $KMDFVERSION$
+
+[Strings]
+ProviderName = "klimt WoA"
+DiskName     = "KlimtTouch Installation Disk"
+DeviceDesc   = "Goodix GT9916K Touch Screen (klimt SPI6)"
+ServiceDesc  = "klimt Goodix SPI touch (VHF)"

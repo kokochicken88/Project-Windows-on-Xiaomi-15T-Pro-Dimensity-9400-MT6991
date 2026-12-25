@@ -1,0 +1,126 @@
+; SPDX-License-Identifier: GPL-2.0-only
+; Copyright (c) 2026 Ko_KO_CHICKEN
+;
+; KlimtAudio.inf (v0.1) - PortCls WaveRT Audio Driver (SIA9187 x2 Speakers + Dual DMIC)
+; for Xiaomi 15T Pro "klimt" (MediaTek MT6991 / Windows on ARM, pIMP project).
+; Root-enumerated (Root\KlimtAudio): no UEFI/ACPI table changes required.
+;
+[Version]
+Signature   = "$WINDOWS NT$"
+Class       = MEDIA
+ClassGuid   = {4d36e96c-e325-11ce-bfc1-08002be10318}
+Provider    = %ProviderName%
+DriverVer   = 11/29/2026,0.1.0.0
+CatalogFile = klimtaudio.cat
+PnpLockdown = 1
+
+[DestinationDirs]
+DefaultDestDir = 13
+
+[SourceDisksNames]
+1 = %DiskName%,,,""
+
+[SourceDisksFiles]
+KlimtAudio.sys = 1
+
+[Manufacturer]
+%ProviderName% = Klimt,NTarm64.10.0...19041
+
+[Klimt.NTarm64.10.0...19041]
+%KlimtAudio.DeviceDesc% = KlimtAudio_Inst, Root\KlimtAudio
+
+[KlimtAudio_Inst.NT]
+Include   = ks.inf, wdmaudio.inf
+Needs     = KS.Registration, WDMAUDIO.Registration
+CopyFiles = KlimtAudio_Files
+AddReg    = KlimtAudio_AddReg
+
+[KlimtAudio_Files]
+KlimtAudio.sys
+
+[KlimtAudio_AddReg]
+HKR,, AssociatedFilters,, "wdmaud,swmidi,redbook"
+HKR,, Driver,,            KlimtAudio.sys
+HKR, Drivers, SubClasses,, "wave,midi,mixer"
+HKR, Drivers\wave\wdmaud.drv,  Driver,,      wdmaud.drv
+HKR, Drivers\midi\wdmaud.drv,  Driver,,      wdmaud.drv
+HKR, Drivers\mixer\wdmaud.drv, Driver,,      wdmaud.drv
+HKR, Drivers\wave\wdmaud.drv,  Description,, %KlimtAudio.DeviceDesc%
+HKR, Drivers\midi\wdmaud.drv,  Description,, %KlimtAudio.DeviceDesc%
+HKR, Drivers\mixer\wdmaud.drv, Description,, %KlimtAudio.DeviceDesc%
+
+[KlimtAudio_Inst.NT.Interfaces]
+AddInterface = %KSCATEGORY_AUDIO%,    %KSNAME_WaveSpk%, KlimtAudio.I.WaveSpk
+AddInterface = %KSCATEGORY_RENDER%,   %KSNAME_WaveSpk%, KlimtAudio.I.WaveSpk
+AddInterface = %KSCATEGORY_REALTIME%, %KSNAME_WaveSpk%, KlimtAudio.I.WaveSpk
+AddInterface = %KSCATEGORY_AUDIO%,    %KSNAME_TopoSpk%, KlimtAudio.I.TopoSpk
+AddInterface = %KSCATEGORY_TOPOLOGY%, %KSNAME_TopoSpk%, KlimtAudio.I.TopoSpk
+AddInterface = %KSCATEGORY_AUDIO%,    %KSNAME_WaveMic%, KlimtAudio.I.WaveMic
+AddInterface = %KSCATEGORY_CAPTURE%,  %KSNAME_WaveMic%, KlimtAudio.I.WaveMic
+AddInterface = %KSCATEGORY_REALTIME%, %KSNAME_WaveMic%, KlimtAudio.I.WaveMic
+AddInterface = %KSCATEGORY_AUDIO%,    %KSNAME_TopoMic%, KlimtAudio.I.TopoMic
+AddInterface = %KSCATEGORY_TOPOLOGY%, %KSNAME_TopoMic%, KlimtAudio.I.TopoMic
+
+[KlimtAudio.I.WaveSpk]
+AddReg = KlimtAudio.I.WaveSpk.AddReg
+[KlimtAudio.I.WaveSpk.AddReg]
+HKR,, CLSID,,        %Proxy.CLSID%
+HKR,, FriendlyName,, %KlimtAudio.WaveSpk.Name%
+
+[KlimtAudio.I.TopoSpk]
+AddReg = KlimtAudio.I.TopoSpk.AddReg
+[KlimtAudio.I.TopoSpk.AddReg]
+HKR,, CLSID,,        %Proxy.CLSID%
+HKR,, FriendlyName,, %KlimtAudio.TopoSpk.Name%
+
+[KlimtAudio.I.WaveMic]
+AddReg = KlimtAudio.I.WaveMic.AddReg
+[KlimtAudio.I.WaveMic.AddReg]
+HKR,, CLSID,,        %Proxy.CLSID%
+HKR,, FriendlyName,, %KlimtAudio.WaveMic.Name%
+
+[KlimtAudio.I.TopoMic]
+AddReg = KlimtAudio.I.TopoMic.AddReg
+[KlimtAudio.I.TopoMic.AddReg]
+HKR,, CLSID,,        %Proxy.CLSID%
+HKR,, FriendlyName,, %KlimtAudio.TopoMic.Name%
+
+[KlimtAudio_Inst.NT.Services]
+AddService = KlimtAudio, 0x00000002, KlimtAudio_Service
+
+[KlimtAudio_Service]
+DisplayName   = %KlimtAudio.SvcDesc%
+ServiceType   = 1
+StartType     = 3
+ErrorControl  = 0
+ServiceBinary = %13%\KlimtAudio.sys
+AddReg        = KlimtAudio_Parameters
+
+[KlimtAudio_Parameters]
+HKR, Parameters, Mode,         0x00010003, 2
+HKR, Parameters, MaxGainQ15,   0x00010003, 16422
+HKR, Parameters, MicBoostDb,   0x00010003, 24
+HKR, Parameters, GuardTrips,   0x00010001, 0
+HKR, Parameters, GuardRunning, 0x00010001, 0
+
+[Strings]
+ProviderName            = "klimt WoA (pIMP)"
+DiskName                = "KlimtAudio install disk"
+KlimtAudio.DeviceDesc   = "klimt Audio (SIA9187 Speakers + Dual DMIC)"
+KlimtAudio.SvcDesc      = "KlimtAudio PortCls WaveRT Driver"
+KlimtAudio.WaveSpk.Name = "klimt Speakers (SIA9187)"
+KlimtAudio.TopoSpk.Name = "klimt Speakers Mixer"
+KlimtAudio.WaveMic.Name = "klimt Microphone (Dual DMIC)"
+KlimtAudio.TopoMic.Name = "klimt Microphone Mixer"
+
+Proxy.CLSID             = "{17CCA71B-ECD7-11D0-B908-00A0C9223196}"
+KSCATEGORY_AUDIO        = "{6994AD04-93EF-11D0-A3CC-00A0C9223196}"
+KSCATEGORY_RENDER       = "{65E8773E-8F56-11D0-A3B9-00A0C9223196}"
+KSCATEGORY_CAPTURE      = "{65E8773D-8F56-11D0-A3B9-00A0C9223196}"
+KSCATEGORY_TOPOLOGY     = "{DDA54A40-1E4C-11D1-A050-405705C10000}"
+KSCATEGORY_REALTIME     = "{EB115FFC-10C8-4964-831D-6DCB02E6F23F}"
+
+KSNAME_WaveSpk          = "WaveSpeaker"
+KSNAME_TopoSpk          = "TopologySpeaker"
+KSNAME_WaveMic          = "WaveMic"
+KSNAME_TopoMic          = "TopologyMic"

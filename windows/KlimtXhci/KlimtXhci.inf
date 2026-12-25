@@ -1,0 +1,60 @@
+; SPDX-License-Identifier: GPL-2.0-only
+; Copyright (c) 2026 Ko_KO_CHICKEN
+;
+; KlimtXhci.inf - klimt (MT6991) xHCI host controller, own UCX client driver v0.4 (replaces usbxhci for ACPI\PNP0D10)
+;
+[Version]
+Signature   = "$WINDOWS NT$"
+Class       = USB
+ClassGuid   = {36FC9E60-C465-11CF-8056-444553540000}
+Provider    = %ProviderName%
+CatalogFile = KlimtXhci.cat
+DriverVer   = 11/16/2026,0.4.0.0
+PnpLockdown = 1
+
+[DestinationDirs]
+DefaultDestDir = 12
+
+[SourceDisksNames]
+1 = %DiskName%,,,""
+
+[SourceDisksFiles]
+KlimtXhci.sys = 1
+
+[Manufacturer]
+%ManufacturerName% = Klimt, NTARM64
+
+[Klimt.NTARM64]
+%DeviceDesc% = KlimtXhci_Inst, ACPI\PNP0D10
+
+[KlimtXhci_Inst.NT]
+CopyFiles = KlimtXhci_Files
+
+[KlimtXhci_Files]
+KlimtXhci.sys
+
+[KlimtXhci_Inst.NT.Services]
+AddService = KlimtXhci, 0x00000002, KlimtXhci_Svc
+
+[KlimtXhci_Svc]
+DisplayName   = %DeviceDesc%
+ServiceType   = 1
+StartType     = 3
+ErrorControl  = 1
+ServiceBinary = %12%\KlimtXhci.sys
+AddReg        = KlimtXhci_SvcReg
+
+[KlimtXhci_SvcReg]
+HKR, Parameters, Mode, 0x00010003, 2
+
+[KlimtXhci_Inst.NT.Wdf]
+KmdfService = KlimtXhci, KlimtXhci_WdfSect
+
+[KlimtXhci_WdfSect]
+KmdfLibraryVersion = 1.23
+
+[Strings]
+ProviderName     = "klimt WoA"
+ManufacturerName = "klimt WoA"
+DiskName         = "KlimtXhci install disk"
+DeviceDesc       = "klimt MT6991 xHCI host controller (KlimtXhci)"
