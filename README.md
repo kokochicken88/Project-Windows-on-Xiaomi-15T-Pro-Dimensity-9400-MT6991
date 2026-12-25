@@ -78,6 +78,10 @@ These are proprietary and will not be provided here. Everything except the featu
 
 The Wi-Fi files must come from the same firmware version.
 
+### About multi-core
+
+Because of how MediaTek's GenieZone operates on registers at EL2, I cannot provide multi-core inside Windows without modifying its kernel. A method that modifies the Windows kernel to achieve multi-core may be provided later.
+
 ## License
 
 Copyright (c) 2026 Ko_KO_CHICKEN, to the extent permitted by applicable law. Third-party parts belong to their respective owners.
