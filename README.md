@@ -1,10 +1,20 @@
+## Use of AI
+
+This project was made with AI. Most of the code and documentation was written by AI assistants. Ko_KO_CHICKEN directed the work and tested it on the phone. Read the code before you rely on it.
+
 # pIMP – Project Impossible
 
-UEFI firmware (EDK II) for running Windows on ARM on bare metal on the **Xiaomi 15T Pro** (`klimt`, MediaTek Dimensity 9400+ / MT6991).
+UEFI firmware (EDK II) and drivers for running Windows on ARM on bare metal on the **Xiaomi 15T Pro** (`klimt`, MediaTek Dimensity 9400+ / MT6991).
 
 [繁體中文](#繁體中文)
 
-This repository holds the **EDK II part**: the platform package `KlimtPkg` and its build tools. The Windows drivers will be published soon.
+| Folder | Content |
+|---|---|
+| `KlimtPkg`, `tools` | The UEFI platform package and its build tools |
+| [`windows`](windows/README.md) | Windows drivers: storage, USB, touch, buttons, battery, audio and the kernel part for the cameras |
+| [`windows-install`](windows-install/README.md) | Scripts that install Windows on the phone's storage next to Android. They rewrite the partition table: follow the [step-by-step guide](windows/README.md#install-step-by-step) |
+
+The Wi-Fi and GPU drivers are not published yet.
 
 ## Read this first
 
@@ -35,7 +45,7 @@ This repository holds the **EDK II part**: the platform package `KlimtPkg` and i
 
 Windows sees a single CPU core (the Cortex-X925) in this version.
 
-## Build
+## Build the UEFI
 
 Tested on Ubuntu 24.04.
 
@@ -68,10 +78,6 @@ These are proprietary and will not be provided here. Everything except the featu
 
 The Wi-Fi files must come from the same firmware version.
 
-## Use of AI
-
-This project was made with AI. Most of the code and documentation was written by AI assistants. Ko_KO_CHICKEN directed the work and tested it on the phone. Read the code before you rely on it.
-
 ## License
 
 Copyright (c) 2026 Ko_KO_CHICKEN, to the extent permitted by applicable law. Third-party parts belong to their respective owners.
@@ -84,9 +90,15 @@ Issues and test reports are welcome. Pull requests are not merged for now, becau
 
 ## 繁體中文
 
-在 **小米 15T Pro**（`klimt`，聯發科天璣 9400+／MT6991）上裸機執行 Windows on ARM 的 UEFI 韌體，基於 EDK II。
+在 **小米 15T Pro**（`klimt`，聯發科天璣 9400+／MT6991）上裸機執行 Windows on ARM 的 UEFI 韌體（EDK II）和驅動程式。
 
-這個倉庫是 **EDK II 部分**：平台套件 `KlimtPkg` 和建置工具。Windows 驅動程式稍後公開。
+| 資料夾 | 內容 |
+|---|---|
+| `KlimtPkg`、`tools` | UEFI 平台套件和建置工具 |
+| [`windows`](windows/README.md) | Windows 驅動程式：儲存空間、USB、觸控、按鍵、電池、音訊，以及相機的核心部分 |
+| [`windows-install`](windows-install/README.md) | 把 Windows 裝進手機儲存空間、與 Android 並存的腳本。會改寫分割表，請照[安裝步驟](windows/README.md#安裝步驟)做 |
+
+Wi-Fi 與 GPU 驅動尚未公開。
 
 ### 使用前必讀
 
@@ -117,7 +129,7 @@ Issues and test reports are welcome. Pull requests are not merged for now, becau
 
 Windows 在這一版只看得到一顆核心（Cortex-X925）。
 
-### 建置
+### 建置 UEFI
 
 在 Ubuntu 24.04 測試過。
 
@@ -161,3 +173,7 @@ Copyright (c) 2026 Ko_KO_CHICKEN，以適用法律允許的範圍為限。第三
 GPL-2.0-only，見 `LICENSE`；來自 EDK II 的檔案維持 BSD-2-Clause-Patent。來源與版權人列在 `NOTICE.md`。
 
 歡迎回報問題和測試結果。因為之後可能更換授權，目前不合併 Pull Request。
+
+### 感謝
+
+在此特別感謝我的朋友-h某，如果沒有他口中的Impossible，便無此項目，這也是項目名的由來。
