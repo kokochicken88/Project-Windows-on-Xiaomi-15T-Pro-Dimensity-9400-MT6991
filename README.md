@@ -162,6 +162,10 @@ EDK2=/path/to/edk2 bash tools/build-klimt.sh
 
 Wi-Fi 的幾個檔案必須來自同一版韌體。
 
+### 關於多核
+
+由於MediaTek GenieZone於EL2暫存器操作之原因，本人無法提供在不動Windows內核的情況下提供系統內多核，未來或將提供更動Windows內核以實現多核之方法。
+
 ### AI 使用聲明
 
 本項目使用 AI 製作。大部分程式碼和文件由 AI 助手寫成，Ko_KO_CHICKEN 主導並在手機上實測。使用前請自行檢查程式碼。
