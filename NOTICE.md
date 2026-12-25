@@ -10,6 +10,8 @@
 | `KlimtGopFont.h` (two copies) | BSD-2-Clause-Patent, glyphs from edk2 `LaffStd.c`, Copyright (c) 2006 - 2008, Intel Corporation |
 | `Library/KlimtMemInfoLib/KlimtMemInfoLib.c` | GPL-2.0-only AND BSD-2-Clause-Patent, structure from edk2 `QemuVirtMemInfoLib.c`, Copyright (c) 2014-2017, Linaro Limited |
 | `Library/KlimtSerialPortLib/KlimtSerialPortLib.c` | GPL-2.0-only AND BSD-2-Clause-Patent, interface from edk2 `BaseSerialPortLibNull.c`, Copyright (c) 2006 - 2018, Intel Corporation |
+| `windows/KlimtCam/KlimtCamCsiRegs_v0_2.h`, `KlimtCamSensorTables_v0_2.h` | GPL-2.0-only; register definitions and sensor tables Copyright (c) 2019, 2020, 2022 MediaTek Inc. |
+| `windows/KlimtCam/KlimtCam_v0_4.c`, `KlimtCamCore_v0_2.c`, `KlimtCamCore_v0_2.h` | GPL-2.0-only; Copyright (c) 2026 Ko_KO_CHICKEN, CSI PHY setup Copyright (c) 2019 MediaTek Inc. |
 
 Base: tianocore/edk2 commit `2970e5699ba6267f3384ffab20f96647578aebc8`. `KlimtPkg` started from ArmVirtPkg's `ArmVirtQemuKernel`.
 
@@ -35,6 +37,19 @@ Published source: Xiaomi's kernel releases `MiCode/MTK_kernel_device_modules` (b
 | KlimtI2cLib | `clk-common`, `clk-mt6991.c`, `clk-mt6991-peri.c` | (c) 2023, 2024 MediaTek Inc. |
 | KlimtGpuProbeDxe | register offsets and firmware layout only; command stream encoding from Mesa `genxml` (MIT) | - |
 
+Windows drivers (`windows`):
+
+| Driver | Reference | Copyright |
+|---|---|---|
+| KlimtUsbC, KlimtTouch, KlimtAudio | ported from KlimtUsbDxe, KlimtTouchDxe and KlimtAudProbeDxe; same references as above | as above |
+| KlimtXhci | `xhci-mtk-sch.c` (bandwidth fields) | (c) 2015 MediaTek Inc. |
+| KlimtBat | KlimtBatDxe, `i2c-mt65xx.c` | (c) 2014 MediaTek Inc. |
+| KlimtBtn | `dual-leds-mt6379pmic.c`, `spmi-mtk-pmif.c` | (c) 2020, 2023 MediaTek Inc. |
+| KlimtSptFix | `spmi-mtk-pmif.c` | (c) 2020 MediaTek Inc. |
+| KlimtCpuFreq | `mediatek-cpufreq-hw` | (c) 2020, 2023 MediaTek Inc. |
+| KlimtCam | Xiaomi's camera release `MiCode/mtkcam-kernel_device_modules` (branch `bsp-klimt-v-oss`): `mtk_cam-seninf-hw_phy_3_0.c` and its headers, sensor drivers `klimtovx9100wide`, `klimts5kkdsfront`, `klimtov13bultra`, `klimts5kjn5tele` | (c) 2019, 2020, 2022 MediaTek Inc. |
+| KlimtUfs | none; standard UFSHCI registers, using the link KlimtUfsDxe leaves running | - |
+
 ## Taken from the phone's own firmware by analysis
 
 For interoperability, a few hardware sequences were worked out from software that is not open source. No code or data files of these programs are included:
@@ -42,11 +57,15 @@ For interoperability, a few hardware sequences were worked out from software tha
 - the DSI / mutex frame trigger (KlimtGopDxe) from the `bl2_ext` boot stage
 - the FIFO-polled I2C transfer (KlimtI2cLib) from the bootloader (LK)
 - the modem's `0x4014` RPC exchange (KlimtMdProbeDxe) from `ccci_rpcd`
+- the lens motor start-up sequence (KlimtCam) from the camera library
+- how the PMIC self-protection timer is left when the OS starts (KlimtSptFix) from the preloader and the EL3 firmware
 
 `mRtReplay` (KlimtMdProbeDxe) and `mFemSkuKlimt` (KlimtWifiProbeDxe) are configuration values recorded on a Xiaomi 15T Pro. They contain no IMEI, serial number, phone number or MAC address.
 
 ## Not included
 
-Wi-Fi, GPU and modem firmware, NVRAM and calibration data are proprietary or device-specific and are not part of this repository.
+Wi-Fi, GPU and modem firmware, NVRAM, camera tuning and calibration data are proprietary or device-specific and are not part of this repository.
+
+`windows-install/android/build_android_tools.sh` downloads and builds GPT fdisk (GPL-2.0, Roderick W. Smith) and popt (MIT). They are not part of this repository.
 
 Xiaomi, MediaTek, Dimensity, Arm, Cortex, Mali, Microsoft and Windows are trademarks of their owners. This project is not affiliated with or endorsed by any of them.
