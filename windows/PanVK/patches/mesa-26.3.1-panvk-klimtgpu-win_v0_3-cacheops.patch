@@ -1,0 +1,20 @@
+SPDX-License-Identifier: MIT
+Copyright (c) 2026 Ko_KO_CHICKEN
+Changes to Mesa 26.3.1, which is under the MIT license; the copyright holders are named in the Mesa files.
+--- a/src/util/cache_ops.h	2026-12-05 09:09:56.860008876 +0800
++++ b/src/util/cache_ops.h	2026-12-05 09:09:56.876839119 +0800
+@@ -40,8 +40,13 @@
+ {
+    /* TODO: Port to MSVC if and when we have Windows hardware drivers that
+     * need cache flushing ops.
++    *
++    * KlimtGpu (pIMP): not with mingw either.  Windows on ARM64 does not let user
++    * mode read CTR_EL0 or run DC CVAC/CIVAC (SCTLR_EL1.UCT/UCI clear), so the
++    * aarch64 implementation dies with STATUS_ILLEGAL_INSTRUCTION (seen in
++    * util_cache_granularity() from panvk_vX_get_physical_device_properties).
+     */
+-#if defined(_MSC_VER)
++#if defined(_MSC_VER) || defined(_WIN32)
+    return false;
+ #endif
+ 

@@ -1,0 +1,85 @@
+; SPDX-License-Identifier: GPL-2.0-only
+; Copyright (c) 2026 Ko_KO_CHICKEN
+;
+; KlimtGpu.inf (v0.9.0) - Mali-G925 render-only WDDM 2.2 adapter for klimt (Xiaomi 15T Pro, MT6991), pIMP
+; Binds to ACPI\KLMT0010 (\_SB.GPU0 from KlimtAcpiDxe v0.11; present only when the UEFI G4 self-test
+; passed and no \klimt\gpu\nowddm file exists).
+;
+[Version]
+Signature   = "$Windows NT$"
+Class       = Display
+ClassGUID   = {4d36e968-e325-11ce-bfc1-08002be10318}
+Provider    = %ProviderName%
+DriverVer   = 12/25/2026,0.9.0.0
+CatalogFile = klimtgpu.cat
+PnpLockdown = 1
+
+[DestinationDirs]
+DefaultDestDir = 13
+
+[SourceDisksNames]
+1 = %DiskName%,,,""
+
+[SourceDisksFiles]
+KlimtGpu.sys       = 1
+KlimtGpuUmd.dll    = 1
+klimtgpu_csffw.bin = 1
+
+[Manufacturer]
+%ProviderName% = Klimt,NTarm64.10.0...19041
+
+[Klimt.NTarm64.10.0...19041]
+%KlimtGpu.DeviceDesc% = KlimtGpu_Inst, ACPI\KLMT0010
+
+[KlimtGpu_Inst]
+FeatureScore = E3
+CopyFiles    = KlimtGpu_Files
+AddReg       = KlimtGpu_SoftwareDeviceSettings
+
+[KlimtGpu_Files]
+KlimtGpu.sys
+KlimtGpuUmd.dll
+klimtgpu_csffw.bin
+
+; v0.2: dxgkrnl refuses a render adapter without a UMD name ("UMD name is missing and device is not
+; compute only", Code 43).  KlimtGpuUmd.dll is a stub whose OpenAdapter* all return E_FAIL.
+[KlimtGpu_SoftwareDeviceSettings]
+; D3D9 slot "<>" = no D3D9 driver; the UMD file version must equal DriverVer (0.9.0.0)
+HKR,, UserModeDriverName, %REG_MULTI_SZ%, "<>", %13%\KlimtGpuUmd.dll, %13%\KlimtGpuUmd.dll, %13%\KlimtGpuUmd.dll
+; v0.7.5: shown by Windows tools (WMI Win32_VideoController VideoProcessor/AdapterDACType, dxdiag)
+HKR,, HardwareInformation.ChipType, 0x00000001, 41,00,72,00,6d,00,20,00,4d,00,61,00,6c,00,69,00,2d,00,47,00,39,00,32,00,35,00,20,00,49,00,6d,00, \
+    6d,00,6f,00,72,00,74,00,61,00,6c,00,69,00,73,00,20,00,4d,00,43,00,31,00,32,00,20,00,28,00,43,00, \
+    53,00,46,00,2c,00,20,00,61,00,72,00,63,00,68,00,20,00,76,00,31,00,33,00,29,00,00,00
+HKR,, HardwareInformation.AdapterString, 0x00000001, 41,00,72,00,6d,00,20,00,4d,00,61,00,6c,00,69,00,2d,00,47,00,39,00,32,00,35,00,20,00,49,00,6d,00, \
+    6d,00,6f,00,72,00,74,00,61,00,6c,00,69,00,73,00,20,00,28,00,4d,00,65,00,64,00,69,00,61,00,54,00, \
+    65,00,6b,00,20,00,4d,00,54,00,36,00,39,00,39,00,31,00,20,00,2f,00,20,00,44,00,69,00,6d,00,65,00, \
+    6e,00,73,00,69,00,74,00,79,00,20,00,39,00,34,00,30,00,30,00,2b,00,29,00,00,00
+HKR,, HardwareInformation.DacType, 0x00000001, 49,00,6e,00,74,00,65,00,67,00,72,00,61,00,74,00,65,00,64,00,20,00,28,00,72,00,65,00,6e,00,64,00, \
+    65,00,72,00,20,00,6f,00,6e,00,6c,00,79,00,2c,00,20,00,6e,00,6f,00,20,00,64,00,69,00,73,00,70,00, \
+    6c,00,61,00,79,00,20,00,6f,00,75,00,74,00,70,00,75,00,74,00,29,00,00,00
+HKR,, HardwareInformation.BiosString, 0x00000001, 6b,00,6c,00,69,00,6d,00,74,00,20,00,55,00,45,00,46,00,49,00,20,00,28,00,70,00,49,00,4d,00,50,00, \
+    29,00,20,00,2b,00,20,00,4d,00,61,00,6c,00,69,00,20,00,43,00,53,00,46,00,20,00,66,00,69,00,72,00, \
+    6d,00,77,00,61,00,72,00,65,00,00,00
+
+[KlimtGpu_Inst.Services]
+AddService = KlimtGpu, 0x00000002, KlimtGpu_Service
+
+[KlimtGpu_Service]
+DisplayName   = %KlimtGpu.SvcDesc%
+ServiceType   = 1
+StartType     = 3
+ErrorControl  = 0
+ServiceBinary = %13%\KlimtGpu.sys
+AddReg        = KlimtGpu_Parameters
+
+[KlimtGpu_Parameters]
+HKR, Parameters, Mode,       0x00010003, 1
+HKR, Parameters, GuardTrips, 0x00010001, 0
+HKR, Parameters, GuardRunning, 0x00010001, 0
+
+[Strings]
+REG_MULTI_SZ        = 0x00010000
+ProviderName        = "klimt WoA (pIMP)"
+DiskName            = "KlimtGpu install disk"
+KlimtGpu.DeviceDesc = "Arm Mali-G925 Immortalis (klimt, render only)"
+KlimtGpu.SvcDesc    = "KlimtGpu Mali-G925 WDDM miniport"

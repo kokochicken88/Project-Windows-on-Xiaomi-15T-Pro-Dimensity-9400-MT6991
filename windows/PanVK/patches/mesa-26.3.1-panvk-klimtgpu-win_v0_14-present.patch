@@ -1,0 +1,212 @@
+SPDX-License-Identifier: MIT
+Copyright (c) 2026 Ko_KO_CHICKEN
+Changes to Mesa 26.3.1, which is under the MIT license; the copyright holders are named in the Mesa files.
+diff -ruN a/src/vulkan/wsi/wsi_common.c b/src/vulkan/wsi/wsi_common.c
+--- a/src/vulkan/wsi/wsi_common.c	2026-12-24 19:01:58.857206441 +0800
++++ b/src/vulkan/wsi/wsi_common.c	2026-12-24 19:05:56.970474617 +0800
+@@ -2886,7 +2886,7 @@
+ #endif
+       }
+ 
+-      if (wsi->sw) {
++      if (wsi->sw && !swapchain->present_waits_fence) {
+          wsi->WaitForFences(vk_device_to_handle(dev),
+                             1, &swapchain->fences[image_index], true, ~0ull);
+       }
+diff -ruN a/src/vulkan/wsi/wsi_common_private.h b/src/vulkan/wsi/wsi_common_private.h
+--- a/src/vulkan/wsi/wsi_common_private.h	2026-12-24 19:01:58.852917447 +0800
++++ b/src/vulkan/wsi/wsi_common_private.h	2026-12-24 19:05:56.954207889 +0800
+@@ -254,6 +254,10 @@
+    struct wsi_image_info image_info;
+    uint32_t image_count;
+ 
++   /* pIMP / KlimtGpu: queue_present() waits for fences[image] itself (on its presenter thread), so
++    * wsi_common_queue_present() must not block the application for it when wsi->sw is set. */
++   bool present_waits_fence;
++
+    uint64_t present_serial;
+ 
+    struct {
+diff -ruN a/src/vulkan/wsi/wsi_common_win32.cpp b/src/vulkan/wsi/wsi_common_win32.cpp
+--- a/src/vulkan/wsi/wsi_common_win32.cpp	2026-12-24 19:01:58.861632959 +0800
++++ b/src/vulkan/wsi/wsi_common_win32.cpp	2026-12-24 19:05:56.984214920 +0800
+@@ -36,6 +36,13 @@
+ #include "wsi_common_entrypoints.h"
+ #include "wsi_common_private.h"
+ 
++#ifdef HAVE_KGDRM
++/* pIMP / KlimtGpu: presenter thread for the CPU path (kgdrm/kgpresent.c) */
++#include "kgdrm.h"
++#include "kgperf.h"
++#include "kgpresent.h"
++#endif
++
+ #include <dxgi1_4.h>
+ #include <directx/d3d12.h>
+ #include <dxguids/dxguids.h>
+@@ -109,6 +116,10 @@
+    VkExtent2D                 extent;
+    HWND wnd;
+    HDC chain_dc;
++#ifdef HAVE_KGDRM
++   kgpresent *presenter;      /* NULL: the application's thread copies and draws (as upstream) */
++   bool perf;
++#endif
+    struct wsi_win32_image     images[0];
+ };
+ 
+@@ -402,6 +413,11 @@
+ 
+ static const VkPresentModeKHR present_modes_gdi[] = {
+    VK_PRESENT_MODE_FIFO_KHR,
++#ifdef HAVE_KGDRM
++   /* never blocks on a display refresh; frames are skipped when a newer one is already waiting */
++   VK_PRESENT_MODE_MAILBOX_KHR,
++   VK_PRESENT_MODE_IMMEDIATE_KHR,
++#endif
+ };
+ static const VkPresentModeKHR present_modes_dxgi[] = {
+    VK_PRESENT_MODE_IMMEDIATE_KHR,
+@@ -577,6 +593,14 @@
+    if (chain->dxgi)
+       return VK_SUCCESS;
+ 
++#ifdef HAVE_KGDRM
++   if (chain->presenter) {
++      kgpresent_image(chain->presenter, (uint32_t)(image - chain->images),
++                      image->base.cpu_map, image->base.row_pitches[0]);
++      return VK_SUCCESS;
++   }
++#endif
++
+    chain->chain_dc = GetDC(chain->wnd);
+    image->sw.dc = CreateCompatibleDC(chain->chain_dc);
+    HBITMAP bmp = NULL;
+@@ -625,10 +649,19 @@
+    struct wsi_win32_swapchain *chain =
+       (struct wsi_win32_swapchain *) drv_chain;
+ 
++#ifdef HAVE_KGDRM
++   /* shows what is still queued, then the thread ends: nothing uses the images afterwards */
++   kgpresent_destroy(chain->presenter);
++   chain->presenter = NULL;
++   if (chain->perf)
++      kgperf_close();
++#endif
++
+    for (uint32_t i = 0; i < chain->base.image_count; i++)
+       wsi_win32_image_finish(chain, allocator, &chain->images[i]);
+ 
+-   DeleteDC(chain->chain_dc);
++   if (chain->chain_dc)
++      DeleteDC(chain->chain_dc);
+ 
+    if (chain->surface->current_swapchain == chain)
+       chain->surface->current_swapchain = NULL;
+@@ -670,6 +703,24 @@
+    }
+ }
+ 
++#ifdef HAVE_KGDRM
++/* called by the presenter thread */
++static int
++wsi_win32_presenter_wait(void *ctx, uint32_t image)
++{
++   struct wsi_win32_swapchain *chain = (struct wsi_win32_swapchain *)ctx;
++   return chain->wsi->wsi->WaitForFences(chain->base.device, 1, &chain->base.fences[image],
++                                         true, ~0ull) != VK_SUCCESS;
++}
++
++static void
++wsi_win32_presenter_release(void *ctx, uint32_t image)
++{
++   struct wsi_win32_swapchain *chain = (struct wsi_win32_swapchain *)ctx;
++   wsi_win32_set_image_idle(chain, &chain->images[image]);
++}
++#endif
++
+ static VkResult
+ wsi_win32_release_images(struct wsi_swapchain *drv_chain,
+                          uint32_t count, const uint32_t *indices)
+@@ -735,10 +786,17 @@
+                                  const VkAcquireNextImageInfoKHR *info,
+                                  uint32_t *out_image_index)
+ {
++#ifdef HAVE_KGDRM
++   int64_t t0 = kgperf_on ? kgdrm_time_ns() : 0;
++#endif
+    mtx_lock(&chain->acquire_mutex);
+    VkResult result = wsi_win32_acquire_idle_cpu_image_locked(chain, info,
+                                                              out_image_index);
+    mtx_unlock(&chain->acquire_mutex);
++#ifdef HAVE_KGDRM
++   if (t0)
++      kgperf_event(KGP_ACQUIRE, kgdrm_time_ns() - t0);
++#endif
+    return result;
+ }
+ 
+@@ -838,6 +896,21 @@
+    if (chain->dxgi)
+       return wsi_win32_queue_present_dxgi(chain, image, damage);
+ 
++#ifdef HAVE_KGDRM
++   if (chain->presenter) {
++      mtx_lock(&chain->acquire_mutex);
++      image->state = WSI_IMAGE_QUEUED;
++      mtx_unlock(&chain->acquire_mutex);
++      if (kgpresent_queue(chain->presenter, image_index)) {
++         wsi_win32_set_image_idle(chain, image);
++         chain->status = VK_ERROR_DEVICE_LOST;
++      }
++      return chain->status;
++   }
++   kgperf_frame(chain->extent.width, chain->extent.height);
++   int64_t t0 = kgdrm_time_ns();
++#endif
++
+    char *ptr = (char *)image->base.cpu_map;
+    char *dptr = (char *)image->sw.ppvBits;
+ 
+@@ -849,6 +922,9 @@
+    if (!StretchBlt(chain->chain_dc, 0, 0, chain->extent.width, chain->extent.height, image->sw.dc, 0, 0, chain->extent.width, chain->extent.height, SRCCOPY))
+       chain->status = VK_ERROR_MEMORY_MAP_FAILED;
+ 
++#ifdef HAVE_KGDRM
++   kgperf_event(KGP_SHOW, kgdrm_time_ns() - t0);
++#endif
+    wsi_win32_set_image_idle(chain, image);
+ 
+    return chain->status;
+@@ -943,7 +1019,12 @@
+ 
+    assert(create_info->sType == VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR);
+ 
+-   const unsigned num_images = create_info->minImageCount;
++   unsigned num_images = create_info->minImageCount;
++#ifdef HAVE_KGDRM
++   /* one image being shown, one being drawn by the GPU, one being prepared by the application */
++   if (wsi_device->sw)
++      num_images = CLAMP(num_images, 3, KGPRESENT_MAX_IMAGES);
++#endif
+    struct wsi_win32_swapchain *chain;
+    size_t size = sizeof(*chain) + num_images * sizeof(chain->images[0]);
+ 
+@@ -1012,6 +1093,17 @@
+          goto fail;
+    }
+ 
++#ifdef HAVE_KGDRM
++   if (!chain->dxgi) {
++      const kgpresent_ops ops = { chain, wsi_win32_presenter_wait, wsi_win32_presenter_release };
++      chain->presenter = kgpresent_create(surface->base.hwnd, chain->extent.width, chain->extent.height,
++                                          chain->base.present_mode == VK_PRESENT_MODE_FIFO_KHR, &ops);
++      chain->base.present_waits_fence = chain->presenter != NULL;
++      kgperf_open();
++      chain->perf = true;
++   }
++#endif
++
+    for (uint32_t image = 0; image < num_images; image++) {
+       result = wsi_win32_image_init(device, chain,
+                                     create_info, allocator,

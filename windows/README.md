@@ -16,8 +16,9 @@ ARM64 kernel drivers for Windows 11 on the Xiaomi 15T Pro (`klimt`). They depend
 | KlimtBat v0.1 | Battery level and state; only reads the gauge | On the phone |
 | KlimtAudio v0.1 | Speakers (capped at -6 dBFS) and microphones | On the phone |
 | KlimtCam v0.4 | Kernel part for the four cameras: raw frames through IOCTLs. No app, and Windows does not see a camera yet | On the phone |
+| [KlimtGpu v0.9.0](KlimtGpu/README.md) | Arm Mali-G925 GPU: Vulkan through [PanVK](PanVK/README.md), clock control, hardware video decoder. It does not drive the screen | On the phone, see its [own guide](KlimtGpu/README.md#install) |
 
-The Wi-Fi and GPU drivers are not published yet.
+The Wi-Fi driver is not published yet.
 
 ## Limits
 
@@ -123,7 +124,7 @@ Check that `boot_stock.img` is on the PC and is 64 MiB, and keep it: it is your 
 fastboot flash boot_a klimt-pimp-boot.img
 ```
 
-**Do not switch the phone to the other slot** (`fastboot set_active`). Parts of the boot chain there can be missing, and then the phone does not start.
+**Do not switch the phone to the other slot** (`fastboot set_active`). Parts it needs can be missing there, and then the phone does not start. [Using both slots](#optional-using-both-slots) shows how to check and complete it.
 
 Plug the stick into the phone and start it. The stick boots by itself, formats `klimt_esp` and `klimt_win`, copies Windows, adds KlimtUfs and writes the boot files. This takes 10 to 30 minutes. **Do not hold the power button**; the phone switches itself off.
 
@@ -155,6 +156,8 @@ Once Windows has started, run step 5 again with `-HidePartitions` added. It remo
 
 Build KlimtSptFix, KlimtBtn, KlimtBat and KlimtAudio, copy their `package-…` folders to the phone, and run each `install_….cmd` as administrator. Start with KlimtSptFix, which stops the random reboots. `status_….cmd` shows a driver's state, `uninstall_….cmd` removes it.
 
+The GPU driver needs a few more steps: see its [own guide](KlimtGpu/README.md#install).
+
 ### Switching between Android and Windows
 
 In fastboot mode, flash the image of the system you want and restart:
@@ -163,6 +166,49 @@ In fastboot mode, flash the image of the system you want and restart:
 fastboot flash boot_a boot_stock.img         # Android
 fastboot flash boot_a klimt-pimp-boot.img    # Windows
 ```
+
+### Optional: using both slots
+
+With Android in one slot and Windows in the other, you switch with one command and no flashing. This has been done on one phone only. On that phone the second slot matched the first, except that `logo_b` and `rotfw_b` were empty. A phone that has had system updates can be different, so check first.
+
+The commands assume that Android is in slot a. If yours is in slot b, swap the letters.
+
+**1. Compare the slots.** With Android running, in `windows-install\android`:
+
+```powershell
+.\klimt_slotcheck_v0_1.ps1
+```
+
+It only reads. The last line decides what to do:
+
+| Result | Meaning |
+|---|---|
+| `SLOTCHECK: READY` | The other slot is complete. Skip step 2 |
+| `SLOTCHECK: FILL` | Only `logo` and/or `rotfw` are empty. The images to flash are saved in the folder shown |
+| `SLOTCHECK: STOP` | Something else differs. **Stay with one slot**, and do not copy `lk`, `tee`, `gz` or other partitions yourself |
+
+**2. Fill the empty partitions.** In fastboot mode, flash only the images that step 1 saved:
+
+```powershell
+fastboot flash rotfw_b <folder>\rotfw_b.img
+fastboot flash logo_b <folder>\logo_b.img
+```
+
+Each must end with `OKAY`. **If one fails, do not go on.** With an empty `logo_b` the phone gets a black screen and no USB, and heats up.
+
+**3. Flash the UEFI and switch.**
+
+```powershell
+fastboot flash boot_b klimt-pimp-boot.img
+fastboot set_active b
+fastboot reboot
+```
+
+From then on, in fastboot mode, `fastboot set_active a` selects Android and `fastboot set_active b` selects Windows. Run `fastboot reboot` afterwards.
+
+Each `fastboot set_active b` gives slot b seven tries. Windows never reports a successful boot the way Android does, so every start uses one up, whether it reaches Windows or not; after the seventh the phone goes back to Android on its own. `fastboot set_active b` sets it back to seven, so run it again whenever the phone starts Android when you wanted Windows.
+
+**If slot b does not start,** hold power and volume down until the PC lists the phone under `fastboot devices` (the screen may stay black), then run `fastboot set_active a` and `fastboot reboot`. This was tried on the development phone.
 
 ### Driver settings
 
@@ -186,8 +232,9 @@ Most drivers have a `Mode` value under `HKLM\SYSTEM\CurrentControlSet\Services\<
 | KlimtBat v0.1 | 電池電量與狀態，對電量計只讀不寫 | 在手機上 |
 | KlimtAudio v0.1 | 喇叭（上限 -6 dBFS）與麥克風 | 在手機上 |
 | KlimtCam v0.4 | 四顆相機的核心驅動：透過 IOCTL 取得 RAW 畫面。沒有附程式，Windows 目前也看不到相機 | 在手機上 |
+| [KlimtGpu v0.9.0](KlimtGpu/README.md#繁體中文) | Arm Mali-G925 GPU：透過 [PanVK](PanVK/README.md#繁體中文) 提供 Vulkan、調整時脈、影片硬體解碼。不負責螢幕輸出 | 在手機上，見 [GPU 說明](KlimtGpu/README.md#安裝) |
 
-Wi-Fi 與 GPU 驅動尚未公開。
+Wi-Fi 驅動尚未公開。
 
 ### 限制
 
@@ -293,7 +340,7 @@ adb pull /sdcard/boot_stock.img
 fastboot flash boot_a klimt-pimp-boot.img
 ```
 
-**不要切換到另一個槽**（`fastboot set_active`）。那個槽的開機鏈可能有缺，切過去手機會開不了機。
+**不要切換到另一個槽**（`fastboot set_active`）。那個槽可能缺東西，切過去手機會開不了機。檢查和補齊的方法見[使用兩個槽](#選用使用兩個槽)。
 
 把隨身碟插到手機上再開機。它會自動從隨身碟啟動、格式化 `klimt_esp` 和 `klimt_win`、複製 Windows、裝入 KlimtUfs，並寫入開機檔，約需 10～30 分鐘。**過程中不要長按電源鍵**，手機會自己關機。
 
@@ -325,6 +372,8 @@ Windows 啟動過之後，把步驟 5 的指令加上 `-HidePartitions` 再做�
 
 建置 KlimtSptFix、KlimtBtn、KlimtBat、KlimtAudio，把各自的 `package-…` 資料夾複製到手機，以系統管理員身分執行 `install_….cmd`。先裝 KlimtSptFix，它能解決隨機重啟。`status_….cmd` 顯示狀態，`uninstall_….cmd` 移除驅動。
 
+GPU 驅動要多做幾個步驟，見 [GPU 說明](KlimtGpu/README.md#安裝)。
+
 #### 切換 Android 和 Windows
 
 在 fastboot 模式刷入要用的那個系統的映像，再重新開機：
@@ -333,6 +382,49 @@ Windows 啟動過之後，把步驟 5 的指令加上 `-HidePartitions` 再做�
 fastboot flash boot_a boot_stock.img         # Android
 fastboot flash boot_a klimt-pimp-boot.img    # Windows
 ```
+
+#### 選用：使用兩個槽
+
+Android 和 Windows 各放一個槽，之後一行指令就能切換，不用重刷。這個做法只在一支手機上做過：那支手機的兩個槽內容一致，只有 `logo_b` 和 `rotfw_b` 是空的。更新過系統的手機可能不同，所以要先檢查。
+
+以下假設 Android 在 a 槽；如果你的在 b 槽，就把字母對調。
+
+**1. 比對兩個槽。** 手機開著 Android，在 `windows-install\android` 執行：
+
+```powershell
+.\klimt_slotcheck_v0_1.ps1
+```
+
+它只讀取，不會改手機。看最後一行決定怎麼做：
+
+| 結果 | 意思 |
+|---|---|
+| `SLOTCHECK: READY` | 另一個槽是完整的，跳過步驟 2 |
+| `SLOTCHECK: FILL` | 只有 `logo` 或 `rotfw` 是空的。要刷的映像已存到畫面顯示的資料夾 |
+| `SLOTCHECK: STOP` | 還有其他差異。**繼續用單槽**，不要自己複製 `lk`、`tee`、`gz` 或其他分割區 |
+
+**2. 補上空的分割區。** 進入 fastboot 模式，只刷步驟 1 存下的映像：
+
+```powershell
+fastboot flash rotfw_b <資料夾>\rotfw_b.img
+fastboot flash logo_b <資料夾>\logo_b.img
+```
+
+每一行最後都要是 `OKAY`。**有一個失敗就不要繼續。** `logo_b` 是空的時候，手機會黑屏、USB 沒反應，而且會發熱。
+
+**3. 刷 UEFI 並切換。**
+
+```powershell
+fastboot flash boot_b klimt-pimp-boot.img
+fastboot set_active b
+fastboot reboot
+```
+
+之後在 fastboot 模式下，`fastboot set_active a` 選 Android，`fastboot set_active b` 選 Windows，再執行 `fastboot reboot`。
+
+每次 `fastboot set_active b` 會給 slot b 七次機會。Windows 不會像 Android 那樣回報開機成功，所以不管有沒有進到 Windows，每開一次就少一次；第七次之後手機會自己回到 Android。`fastboot set_active b` 會重設成七次，所以只要哪次開成了 Android、而你要的是 Windows，再執行一次就好。
+
+**如果 b 槽開不起來，** 長按電源鍵和音量下鍵，直到電腦的 `fastboot devices` 列出手機（螢幕可能一直是黑的），再執行 `fastboot set_active a` 和 `fastboot reboot`。這在開發用的手機上試過。
 
 #### 驅動設定
 

@@ -1,0 +1,21 @@
+#version 450
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Ko_KO_CHICKEN
+// vktest_panvk_v0_7 compute 2: per-workgroup sum of 64 words through shared memory + barrier()
+layout(local_size_x = 64) in;
+layout(std430, set = 0, binding = 0) readonly buffer Src { uint s[]; };
+layout(std430, set = 0, binding = 1) writeonly buffer Dst { uint r[]; };
+shared uint t[64];
+void main()
+{
+   uint l = gl_LocalInvocationID.x;
+   t[l] = s[gl_GlobalInvocationID.x];
+   barrier();
+   for (uint st = 32u; st > 0u; st >>= 1) {
+      if (l < st)
+         t[l] += t[l + st];
+      barrier();
+   }
+   if (l == 0u)
+      r[gl_WorkGroupID.x] = t[0];
+}

@@ -1,0 +1,22 @@
+SPDX-License-Identifier: MIT
+Copyright (c) 2026 Ko_KO_CHICKEN
+Changes to Mesa 26.3.1, which is under the MIT license; the copyright holders are named in the Mesa files.
+--- a/src/panfrost/vulkan/panvk_wsi.c	2026-12-06 09:15:04.227273457 +0800
++++ b/src/panfrost/vulkan/panvk_wsi.c	2026-12-06 09:15:04.242927809 +0800
+@@ -59,6 +59,16 @@
+    physical_device->wsi_device.can_present_on_device =
+       panvk_can_present_on_device;
+ 
++#ifdef _WIN32
++   /* pIMP / KlimtGpu: KlimtGpu is render-only, so Windows presents through the CPU path of
++    * wsi_common_win32 (GPU copies the frame to a host buffer, the CPU copies it into a GDI DIB and
++    * StretchBlt()s it to the window).  wsi_common only waits for the frame's fence before that CPU copy
++    * when wsi->sw is set (wsi_common_queue_present); without it the CPU would read the buffer while the
++    * GPU is still writing.  sw also makes wsi prefer a host-cached memory type for that buffer (it falls
++    * back to coherent when there is none) and keeps the DXGI path off (it needs a D3D12 queue anyway). */
++   physical_device->wsi_device.sw = true;
++#endif
++
+    physical_device->vk.wsi_device = &physical_device->wsi_device;
+ 
+    return VK_SUCCESS;

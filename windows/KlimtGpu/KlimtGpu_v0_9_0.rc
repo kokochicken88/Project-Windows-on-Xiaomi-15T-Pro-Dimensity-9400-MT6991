@@ -1,0 +1,32 @@
+// SPDX-License-Identifier: GPL-2.0-only
+// Copyright (c) 2026 Ko_KO_CHICKEN
+// KlimtGpu_v0_9_0.rc - version resource of KlimtGpu.sys; FILEVERSION equals KlimtGpu.inf DriverVer (0.9.0.0)
+#include <windows.h>
+
+VS_VERSION_INFO VERSIONINFO
+ FILEVERSION 0,9,0,0
+ PRODUCTVERSION 0,9,0,0
+ FILEFLAGSMASK 0x3fL
+ FILEFLAGS 0x0L
+ FILEOS VOS_NT_WINDOWS32
+ FILETYPE VFT_DRV
+ FILESUBTYPE VFT2_DRV_DISPLAY
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904b0"
+        BEGIN
+            VALUE "CompanyName", "pIMP klimt"
+            VALUE "FileDescription", "KlimtGpu Mali-G925 WDDM render-only miniport"
+            VALUE "FileVersion", "0.9.0.0"
+            VALUE "InternalName", "KlimtGpu"
+            VALUE "OriginalFilename", "KlimtGpu.sys"
+            VALUE "ProductName", "KlimtGpu"
+            VALUE "ProductVersion", "0.9.0.0"
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x409, 1200
+    END
+END

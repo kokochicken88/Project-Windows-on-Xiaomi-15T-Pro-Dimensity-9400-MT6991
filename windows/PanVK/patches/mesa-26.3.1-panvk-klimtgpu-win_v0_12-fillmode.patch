@@ -1,0 +1,19 @@
+SPDX-License-Identifier: MIT
+Copyright (c) 2026 Ko_KO_CHICKEN
+Changes to Mesa 26.3.1, which is under the MIT license; the copyright holders are named in the Mesa files.
+--- a/src/panfrost/vulkan/panvk_vX_physical_device.c	2026-12-08 17:04:22.036990615 +0800
++++ b/src/panfrost/vulkan/panvk_vX_physical_device.c	2026-12-08 17:04:22.053070242 +0800
+@@ -319,7 +319,13 @@
+       .drawIndirectFirstInstance = true,
+       .depthClamp = true,
+       .depthBiasClamp = true,
++#ifdef _WIN32
++      /* pIMP klimtgpu v0.12: Minecraft's Vulkan backend refuses devices without fillModeNonSolid. PanVK has no
++       * line/point polygon mode, so LINE/POINT polygons are drawn FILLED (only debug wireframes use them). */
++      .fillModeNonSolid = true,
++#else
+       .fillModeNonSolid = false,
++#endif
+       .depthBounds = false,
+       .wideLines = true,
+       .largePoints = true,

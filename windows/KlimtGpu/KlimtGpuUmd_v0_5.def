@@ -1,0 +1,8 @@
+; SPDX-License-Identifier: GPL-2.0-only
+; Copyright (c) 2026 Ko_KO_CHICKEN
+LIBRARY KlimtGpuUmd
+EXPORTS
+    OpenAdapter
+    OpenAdapter10
+    OpenAdapter10_2
+    OpenAdapter12
