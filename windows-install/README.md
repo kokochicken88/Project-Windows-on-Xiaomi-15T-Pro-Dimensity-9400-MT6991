@@ -6,7 +6,7 @@
 
 | Folder | Content |
 |---|---|
-| `android` | Run from the PC while the phone is in Android: check, shrink Android's data partition, write the new partition table, undo it |
+| `android` | Run from the PC while the phone is in Android: check, shrink Android's data partition, write the new partition table, undo it, compare the two boot slots |
 | `klimt_dattr` | Small tool on the USB stick that recognises your phone and checks the protected areas |
 | `pe` | Makes the USB stick that installs or repairs Windows |
 
@@ -33,7 +33,7 @@ The scripts are made for the 256 GB model with the SK hynix `HN8T171EJKX151` chi
 
 | 資料夾 | 內容 |
 |---|---|
-| `android` | 手機開著 Android 時從電腦執行：檢查、縮小 Android 資料分割區、寫入新分割表、還原 |
+| `android` | 手機開著 Android 時從電腦執行：檢查、縮小 Android 資料分割區、寫入新分割表、還原、比對兩個開機槽 |
 | `klimt_dattr` | 隨身碟上的小工具，用來確認是你的手機，並檢查受保護的區域 |
 | `pe` | 製作安裝或修復 Windows 的隨身碟 |
 
