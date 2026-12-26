@@ -86,6 +86,9 @@ READ_LOCK_STATUS   = TRUE
   INF KlimtPkg/Drivers/KlimtUsbDxe/KlimtUsbDxe.inf
   INF KlimtPkg/Drivers/KlimtPmProbeDxe/KlimtPmProbeDxe.inf
   INF KlimtPkg/Drivers/KlimtGpuProbeDxe/KlimtGpuProbeDxe.inf
+!if $(KLIMT_VIDEO_DECODE) == TRUE
+  INF KlimtPkg/Drivers/KlimtVcpDxe/KlimtVcpDxe.inf
+!endif
   INF KlimtPkg/Drivers/KlimtSmbiosDxe/KlimtSmbiosDxe.inf
   INF KlimtPkg/Drivers/KlimtMdProbeDxe/KlimtMdProbeDxe.inf
   # gop95 INF KlimtPkg/Drivers/KlimtGceProbeDxe/KlimtGceProbeDxe.inf

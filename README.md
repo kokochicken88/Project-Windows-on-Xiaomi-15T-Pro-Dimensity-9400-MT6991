@@ -11,10 +11,10 @@ UEFI firmware (EDK II) and drivers for running Windows on ARM on bare metal on t
 | Folder | Content |
 |---|---|
 | `KlimtPkg`, `tools` | The UEFI platform package and its build tools |
-| [`windows`](windows/README.md) | Windows drivers: storage, USB, touch, buttons, battery, audio and the kernel part for the cameras |
+| [`windows`](windows/README.md) | Windows drivers: storage, USB, touch, buttons, battery, audio, [GPU with Vulkan](windows/KlimtGpu/README.md) and the kernel part for the cameras |
 | [`windows-install`](windows-install/README.md) | Scripts that install Windows on the phone's storage next to Android. They rewrite the partition table: follow the [step-by-step guide](windows/README.md#install-step-by-step) |
 
-The Wi-Fi and GPU drivers are not published yet.
+The Wi-Fi driver is not published yet.
 
 ## Read this first
 
@@ -41,7 +41,9 @@ The Wi-Fi and GPU drivers are not published yet.
 | KlimtWdtDxe | Turns off the watchdog |
 | KlimtAudProbeDxe, KlimtBatDxe | Speaker and microphone test, battery gauge readout |
 | KlimtWifiProbeDxe | MT6653 Wi-Fi start-up and hand-over to the Windows driver |
-| KlimtGpuProbeDxe, KlimtMdProbeDxe, KlimtPmProbeDxe | GPU, modem and CPU power experiments |
+| KlimtGpuProbeDxe | Tests the GPU with your phone's Mali firmware and shows it to Windows if it works |
+| KlimtVcpDxe | Starts the cores of the video decoder for the GPU driver. Only in the image when it is built with `VIDEO=1` |
+| KlimtMdProbeDxe, KlimtPmProbeDxe | Modem and CPU power experiments |
 
 Windows sees a single CPU core (the Cortex-X925) in this version.
 
@@ -74,7 +76,7 @@ These are proprietary and will not be provided here. Everything except the featu
 |---|---|---|
 | `WIFI_MT6653_PATCH_MCU_2g2a_1_hdr.bin` | `KlimtPkg/Firmware/Mt6653/` before building; the build script picks it up | Wi-Fi |
 | `WIFI_RAM_CODE_MT6653_2g2a_1.bin`, `WIFI_MT6653_PHY_RAM_CODE_2g2a_1.bin`, `WIFI` (your Wi-Fi NVRAM) | `\klimt\wifi\` on the EFI system partition | Wi-Fi |
-| `mali_csffw.bin` | `\klimt\gpu\` on the EFI system partition | GPU |
+| `mali_csffw.bin` | `\klimt\gpu\` on the EFI system partition, and `windows/KlimtGpu/` when you build the driver ([how](windows/KlimtGpu/README.md#install)) | GPU |
 
 The Wi-Fi files must come from the same firmware version.
 
@@ -86,7 +88,7 @@ Because of how MediaTek's GenieZone operates on registers at EL2, I cannot provi
 
 Copyright (c) 2026 Ko_KO_CHICKEN, to the extent permitted by applicable law. Third-party parts belong to their respective owners.
 
-GPL-2.0-only, see `LICENSE`. Files that come from EDK II stay under BSD-2-Clause-Patent. Origins and copyright holders are listed in `NOTICE.md`.
+GPL-2.0-only, see `LICENSE`. Files that come from EDK II stay under BSD-2-Clause-Patent. The Vulkan driver in `windows/PanVK` is MIT, like Mesa. Origins and copyright holders are listed in `NOTICE.md`.
 
 Issues and test reports are welcome. Pull requests are not merged for now, because the project may change its license later.
 
@@ -99,10 +101,10 @@ Issues and test reports are welcome. Pull requests are not merged for now, becau
 | 資料夾 | 內容 |
 |---|---|
 | `KlimtPkg`、`tools` | UEFI 平台套件和建置工具 |
-| [`windows`](windows/README.md) | Windows 驅動程式：儲存空間、USB、觸控、按鍵、電池、音訊，以及相機的核心部分 |
+| [`windows`](windows/README.md) | Windows 驅動程式：儲存空間、USB、觸控、按鍵、電池、音訊、[GPU 與 Vulkan](windows/KlimtGpu/README.md#繁體中文)，以及相機的核心部分 |
 | [`windows-install`](windows-install/README.md) | 把 Windows 裝進手機儲存空間、與 Android 並存的腳本。會改寫分割表，請照[安裝步驟](windows/README.md#安裝步驟)做 |
 
-Wi-Fi 與 GPU 驅動尚未公開。
+Wi-Fi 驅動尚未公開。
 
 ### 使用前必讀
 
@@ -129,7 +131,9 @@ Wi-Fi 與 GPU 驅動尚未公開。
 | KlimtWdtDxe | 關閉看門狗 |
 | KlimtAudProbeDxe、KlimtBatDxe | 喇叭與麥克風測試、電量計讀取 |
 | KlimtWifiProbeDxe | MT6653 Wi-Fi 啟動並交接給 Windows 驅動 |
-| KlimtGpuProbeDxe、KlimtMdProbeDxe、KlimtPmProbeDxe | GPU、數據機與 CPU 電源實驗 |
+| KlimtGpuProbeDxe | 用你手機的 Mali 韌體測試 GPU，正常才讓 Windows 看到它 |
+| KlimtVcpDxe | 替 GPU 驅動啟動影片解碼器的核心。用 `VIDEO=1` 建置時才會放進映像 |
+| KlimtMdProbeDxe、KlimtPmProbeDxe | 數據機與 CPU 電源實驗 |
 
 Windows 在這一版只看得到一顆核心（Cortex-X925）。
 
@@ -162,7 +166,7 @@ EDK2=/path/to/edk2 bash tools/build-klimt.sh
 |---|---|---|
 | `WIFI_MT6653_PATCH_MCU_2g2a_1_hdr.bin` | 建置前放進 `KlimtPkg/Firmware/Mt6653/`，建置腳本會自動打包 | Wi-Fi |
 | `WIFI_RAM_CODE_MT6653_2g2a_1.bin`、`WIFI_MT6653_PHY_RAM_CODE_2g2a_1.bin`、`WIFI`（你手機的 Wi-Fi NVRAM） | EFI 系統分割區的 `\klimt\wifi\` | Wi-Fi |
-| `mali_csffw.bin` | EFI 系統分割區的 `\klimt\gpu\` | GPU |
+| `mali_csffw.bin` | EFI 系統分割區的 `\klimt\gpu\`；建置驅動時也要放進 `windows/KlimtGpu/`（[做法](windows/KlimtGpu/README.md#安裝)） | GPU |
 
 Wi-Fi 的幾個檔案必須來自同一版韌體。
 
@@ -178,7 +182,7 @@ Wi-Fi 的幾個檔案必須來自同一版韌體。
 
 Copyright (c) 2026 Ko_KO_CHICKEN，以適用法律允許的範圍為限。第三方部分的權利屬於各自的權利人。
 
-GPL-2.0-only，見 `LICENSE`；來自 EDK II 的檔案維持 BSD-2-Clause-Patent。來源與版權人列在 `NOTICE.md`。
+GPL-2.0-only，見 `LICENSE`；來自 EDK II 的檔案維持 BSD-2-Clause-Patent；`windows/PanVK` 的 Vulkan 驅動和 Mesa 一樣是 MIT。來源與版權人列在 `NOTICE.md`。
 
 歡迎回報問題和測試結果。因為之後可能更換授權，目前不合併 Pull Request。
 

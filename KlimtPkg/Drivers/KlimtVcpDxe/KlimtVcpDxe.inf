@@ -1,0 +1,41 @@
+## @file
+#  Copyright (c) 2026 Ko_KO_CHICKEN
+#  SPDX-License-Identifier: GPL-2.0-only
+#
+#  KlimtVcpDxe v0.1 - starts the video decoder's two cores (MMUP, VCP) before Windows and hands them to KlimtGpu.sys.
+##
+[Defines]
+  INF_VERSION                    = 0x00010005
+  BASE_NAME                      = KlimtVcpDxe
+  FILE_GUID                      = 5C1E7A42-93D6-4B0F-8E27-6A1B0C94D3F5
+  MODULE_TYPE                    = DXE_DRIVER
+  VERSION_STRING                 = 0.1
+  ENTRY_POINT                    = KlimtVcpDxeEntry
+
+[Sources]
+  KlimtVcpDxe.c
+  KlimtVcpGuard.h
+  KlimtVdecHost.h
+
+[Packages]
+  MdePkg/MdePkg.dec
+  KlimtPkg/KlimtPkg.dec
+
+[LibraryClasses]
+  UefiDriverEntryPoint
+  UefiBootServicesTableLib
+  BaseLib
+  BaseMemoryLib
+  PrintLib
+  MemoryAllocationLib
+  CacheMaintenanceLib
+  DxeServicesTableLib
+
+[Protocols]
+  gEfiCpuArchProtocolGuid
+
+[Guids]
+  gEfiEventReadyToBootGuid
+
+[Depex]
+  TRUE

@@ -36,6 +36,9 @@
   # copy it from your own phone to KlimtPkg/Firmware/Mt6653/).  FALSE = Wi-Fi stays off.
   DEFINE KLIMT_WIFI_PATCH        = FALSE
 
+  # TRUE = start the cores of the video decoder for KlimtGpu (KlimtVcpDxe, reserves 128 MB of RAM).
+  DEFINE KLIMT_VIDEO_DECODE      = FALSE
+
   #
   # Network definition
   #
@@ -306,6 +309,9 @@
   KlimtPkg/Drivers/KlimtTouchDxe/KlimtTouchDxe.inf
   KlimtPkg/Drivers/KlimtPmProbeDxe/KlimtPmProbeDxe.inf
   KlimtPkg/Drivers/KlimtGpuProbeDxe/KlimtGpuProbeDxe.inf
+!if $(KLIMT_VIDEO_DECODE) == TRUE
+  KlimtPkg/Drivers/KlimtVcpDxe/KlimtVcpDxe.inf
+!endif
   KlimtPkg/Drivers/KlimtSmbiosDxe/KlimtSmbiosDxe.inf
   KlimtPkg/Drivers/KlimtMdProbeDxe/KlimtMdProbeDxe.inf
   # gop95 KlimtPkg/Drivers/KlimtGceProbeDxe/KlimtGceProbeDxe.inf
