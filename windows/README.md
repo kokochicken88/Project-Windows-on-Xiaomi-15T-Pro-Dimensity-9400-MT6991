@@ -18,7 +18,7 @@ ARM64 kernel drivers for Windows 11 on the Xiaomi 15T Pro (`klimt`). They depend
 | KlimtCam v0.4 | Kernel part for the four cameras: raw frames through IOCTLs. No app, and Windows does not see a camera yet | On the phone |
 | [KlimtGpu v0.9.0](KlimtGpu/README.md) | Arm Mali-G925 GPU: Vulkan through [PanVK](PanVK/README.md), clock control, hardware video decoder. It does not drive the screen | On the phone, see its [own guide](KlimtGpu/README.md#install) |
 
-The Wi-Fi driver is not published yet.
+The Wi-Fi driver is in the [MS-PL repository](https://github.com/kokochicken88/Project-Windows-on-Xiaomi-15T-Pro-Dimensity-9400-MT6991-MS-PL), because its license cannot be combined with the GPL.
 
 ## Limits
 
@@ -234,7 +234,7 @@ Most drivers have a `Mode` value under `HKLM\SYSTEM\CurrentControlSet\Services\<
 | KlimtCam v0.4 | 四顆相機的核心驅動：透過 IOCTL 取得 RAW 畫面。沒有附程式，Windows 目前也看不到相機 | 在手機上 |
 | [KlimtGpu v0.9.0](KlimtGpu/README.md#繁體中文) | Arm Mali-G925 GPU：透過 [PanVK](PanVK/README.md#繁體中文) 提供 Vulkan、調整時脈、影片硬體解碼。不負責螢幕輸出 | 在手機上，見 [GPU 說明](KlimtGpu/README.md#安裝) |
 
-Wi-Fi 驅動尚未公開。
+Wi-Fi 驅動放在 [MS-PL 倉庫](https://github.com/kokochicken88/Project-Windows-on-Xiaomi-15T-Pro-Dimensity-9400-MT6991-MS-PL#繁體中文)，因為它的授權不能和 GPL 合在一起。
 
 ### 限制
 

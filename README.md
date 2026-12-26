@@ -14,7 +14,7 @@ UEFI firmware (EDK II) and drivers for running Windows on ARM on bare metal on t
 | [`windows`](windows/README.md) | Windows drivers: storage, USB, touch, buttons, battery, audio, [GPU with Vulkan](windows/KlimtGpu/README.md) and the kernel part for the cameras |
 | [`windows-install`](windows-install/README.md) | Scripts that install Windows on the phone's storage next to Android. They rewrite the partition table: follow the [step-by-step guide](windows/README.md#install-step-by-step) |
 
-The Wi-Fi driver is not published yet.
+The Wi-Fi driver is in the [MS-PL repository](https://github.com/kokochicken88/Project-Windows-on-Xiaomi-15T-Pro-Dimensity-9400-MT6991-MS-PL), because its license cannot be combined with the GPL.
 
 ## Read this first
 
@@ -104,7 +104,7 @@ Issues and test reports are welcome. Pull requests are not merged for now, becau
 | [`windows`](windows/README.md) | Windows 驅動程式：儲存空間、USB、觸控、按鍵、電池、音訊、[GPU 與 Vulkan](windows/KlimtGpu/README.md#繁體中文)，以及相機的核心部分 |
 | [`windows-install`](windows-install/README.md) | 把 Windows 裝進手機儲存空間、與 Android 並存的腳本。會改寫分割表，請照[安裝步驟](windows/README.md#安裝步驟)做 |
 
-Wi-Fi 驅動尚未公開。
+Wi-Fi 驅動放在 [MS-PL 倉庫](https://github.com/kokochicken88/Project-Windows-on-Xiaomi-15T-Pro-Dimensity-9400-MT6991-MS-PL#繁體中文)，因為它的授權不能和 GPL 合在一起。
 
 ### 使用前必讀
 
