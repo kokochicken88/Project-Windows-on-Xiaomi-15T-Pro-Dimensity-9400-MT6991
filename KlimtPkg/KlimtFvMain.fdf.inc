@@ -81,7 +81,9 @@ READ_LOCK_STATUS   = TRUE
   INF ArmPkg/Drivers/TimerDxe/TimerDxe.inf
   INF KlimtPkg/Drivers/KlimtWdtDxe/KlimtWdtDxe.inf
   INF KlimtPkg/Drivers/KlimtGopDxe/KlimtGopDxe.inf
+!if $(KLIMT_BOOT_CPU0) == FALSE
   INF KlimtPkg/Drivers/KlimtCpuSwitchDxe/KlimtCpuSwitchDxe.inf
+!endif
   INF KlimtPkg/Drivers/KlimtTouchDxe/KlimtTouchDxe.inf
   INF KlimtPkg/Drivers/KlimtUsbDxe/KlimtUsbDxe.inf
   INF KlimtPkg/Drivers/KlimtPmProbeDxe/KlimtPmProbeDxe.inf
@@ -100,6 +102,7 @@ READ_LOCK_STATUS   = TRUE
 !endif
   INF KlimtPkg/Drivers/KlimtHighMemDxe/KlimtHighMemDxe.inf
   INF KlimtPkg/Drivers/KlimtAcpiDxe/KlimtAcpiDxe.inf
+  INF KlimtPkg/Drivers/ApBridgeDxe/ApBridgeDxe.inf
   INF KlimtPkg/Drivers/KlimtBootDxe/KlimtBootDxe.inf
   INF KlimtPkg/Application/KlimtBootApp/KlimtBootApp.inf
   INF KlimtPkg/Drivers/KlimtBatDxe/KlimtBatDxe.inf

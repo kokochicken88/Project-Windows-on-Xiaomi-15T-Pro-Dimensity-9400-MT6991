@@ -10,7 +10,7 @@ ARM64 kernel drivers for Windows 11 on the Xiaomi 15T Pro (`klimt`). They depend
 | KlimtXhci v0.4 | USB host controller, in place of Microsoft's `usbxhci`: MediaTek's controller needs extra bandwidth fields before a mouse, keyboard or USB tethering works | PE stick, `-Xhci` |
 | KlimtUsbC v0.3 | Switches USB power (VBUS) on and off as devices are plugged in | PE stick, `-UsbC` |
 | KlimtTouch v0.2r | Goodix GT9916K touch screen, 10 points | PE stick, `-Drivers` |
-| KlimtCpuFreq v0.1 | Frequency governor for the Cortex-X925, which otherwise stays at the frequency UEFI set | PE stick, `-CpuFreq` |
+| KlimtCpuFreq v0.1 | Frequency governor for the Cortex-X925, which otherwise stays at the frequency UEFI set. Only for images with one core: with 8 cores it slows the X925 down | PE stick, `-CpuFreq` |
 | KlimtSptFix v0.1 | Switches off the PMIC's self-protection timer. Windows does not service it, and it reboots the phone at random | On the phone |
 | KlimtBtn v0.1 | Volume and power buttons; a double press on power toggles the rear torch | On the phone |
 | KlimtBat v0.1 | Battery level and state; only reads the gauge | On the phone |
@@ -226,7 +226,7 @@ Most drivers have a `Mode` value under `HKLM\SYSTEM\CurrentControlSet\Services\<
 | KlimtXhci v0.4 | USB 主控，取代微軟的 `usbxhci`：聯發科的主控要多填頻寬欄位，滑鼠、鍵盤和 USB 網路共享才能用 | PE 隨身碟 `-Xhci` |
 | KlimtUsbC v0.3 | 依裝置插拔開關 USB 供電（VBUS） | PE 隨身碟 `-UsbC` |
 | KlimtTouch v0.2r | Goodix GT9916K 觸控，10 點 | PE 隨身碟 `-Drivers` |
-| KlimtCpuFreq v0.1 | Cortex-X925 調頻；沒有它時會一直停在 UEFI 設定的頻率 | PE 隨身碟 `-CpuFreq` |
+| KlimtCpuFreq v0.1 | Cortex-X925 調頻；沒有它時會一直停在 UEFI 設定的頻率。只適合單核映像，8 核時會讓 X925 降頻 | PE 隨身碟 `-CpuFreq` |
 | KlimtSptFix v0.1 | 關閉 PMIC 的自我保護計時器。Windows 不會去重置它，手機因此會隨機重啟 | 在手機上 |
 | KlimtBtn v0.1 | 音量鍵和電源鍵；連按兩下電源鍵開關手電筒 | 在手機上 |
 | KlimtBat v0.1 | 電池電量與狀態，對電量計只讀不寫 | 在手機上 |

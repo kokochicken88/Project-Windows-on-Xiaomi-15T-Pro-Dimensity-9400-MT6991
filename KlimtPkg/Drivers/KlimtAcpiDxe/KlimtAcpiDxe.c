@@ -1,4 +1,19 @@
 /* SPDX-License-Identifier: GPL-2.0-only */ /* Copyright (c) 2026 Ko_KO_CHICKEN */ /** @file
+  KlimtAcpiDxe v0.43（2026-12-29）——PPTT 改成第 3 版格式：每個快取各有一個不重複的 Cache ID；每顆核心有自己的 L1I／L1D／L2 節點，
+  L2 的「下一層」填 0（私有清單到核心為止），共用的 L3 只掛在封裝上。v0.41／v0.42 從每顆核心的 L2 連到 L3，Windows 仍顯示 96 MB；
+  這版在實機上顯示正確。
+  ——以下為 v0.42 說明——
+  KlimtAcpiDxe v0.42（2026-12-29）——PPTT 快取欄位全部填滿（組數、路數…；L3 與開機核心的由暫存器讀），並加一層叢集節點放 L3。
+  v0.41 的表 Windows 沒有採用（仍顯示 96 MB），當時推測是有欄位標成無效（不是，見上）。
+  ——以下為 v0.41 說明——
+  KlimtAcpiDxe v0.41（2026-12-29）——PPTT 加快取描述：L3 12 MB 由 8 核共用。其餘同 v0.40。
+  ——以下為 v0.40 說明——
+  KlimtAcpiDxe v0.40（2026-12-27）——多核心：MADT 列全部 8 顆。開機核心排第一並標 Enabled，其餘只標 Online Capable
+  （bit 3），由 ApBridgeDxe 逐顆實測、確認副核心進入點拿得到 x0 之後才改成 Enabled 並填 ParkedAddress；沒有人測或測不過
+  就維持單核，和以前一樣。順序＝開機核心、X925、X4、A720，cpu3 最後（守信箱的那顆，最後才由 Windows 啟動）。
+  加 PPTT：一個實體封裝、8 個核心（沒有它 Windows 會把每顆核心當成一個插槽）。DSDT v0.40：CPU0～CPU7，CPU1 起的 _STA 讀
+  旗標頁 +0x10 的位元遮罩（KlimtFlagPage.h，由 Boot Menu 照實測結果寫入）。效率等級改為 A720 0、X4 1、X925 2。
+  ——以下為 v0.11 說明——
   KlimtAcpiDxe v0.11（2026-11-28）——DSDT 加 \_SB.GPU0（Mali-G925，_HID KLMT0010，render-only WDDM 驅動 KlimtGpu.sys 用）：
   資源＝Mali 0x48000000/0x480000、GPUEB GPR＋信箱 SRAM 頁 0x4B09F000、信箱暫存器 0x4B170000、MFG_RPC 0x4B800000、
   JOB 中斷 GSIV 638（DT SPI 606，level high）、_CCA 0。_STA 讀一頁 ACPI NVS 旗標（OperationRegion GFLG）：只有
@@ -61,6 +76,7 @@
 
 #include <Uefi.h>
 #include <IndustryStandard/Acpi63.h>
+#include <IndustryStandard/Acpi64.h>                // PPTT 第 3 版
 #include <Library/BaseLib.h>
 #include <Library/BaseMemoryLib.h>
 #include <Library/IoLib.h>
@@ -69,8 +85,10 @@
 #include <Guid/Acpi.h>
 #include <Guid/EventGroup.h>
 #include <Protocol/KlimtDiag.h>
+#include <KlimtFlagPage.h>
 
-#define KLIMT_ACPI_CPU_MASK   0x01        // v0.5：只列 cpu0（PSCI CPU_ON 清空 x0～x7，Windows 副核心起不來；parking→0x5C）；bit3 永不可設
+#define KLIMT_CPUS            8
+#define GICC_ONLINE_CAPABLE   BIT3        // v0.40：ApBridgeDxe 的約定（ACPI 6.5 的 Online Capable）——測過才能用
 #define KLIMT_CPU_BOOST       1           // v0.5：1＝ReadyToBoot 時把 cpufreq-hw D0（cpu0～3）調到 OPP 0
 #define CPUFREQ_D0_BASE       0x0C2C0F20UL
 #define CPUFREQ_DOM_STRIDE    0x120UL     // v0.9：D1＝+0x120、D2＝+0x240
@@ -85,9 +103,6 @@
 #define FDVFS_MAGIC_VALUE     0xABCD0001U
 #define FDVFS_REQ_BASE        0x0C220400UL  // fdvfs 第 1 段 reg：每核 4 B，寫 ceil(kHz/26000)
 #define CSRAM_SYS_SIG         0x0011BC00UL  // csram-sysram：==0x55AA55AA 且 +0x9C≠0 → 原廠印 "cpufreq hardware enable"
-#if (KLIMT_ACPI_CPU_MASK & 0x08) != 0
-#error "cpu3 is the refresh core and must never be listed in MADT"
-#endif
 #define KLIMT_GICD_BASE       0x0C400000ULL
 #define KLIMT_GICR_BASE       0x0C440000ULL
 #define KLIMT_GICR_STRIDE     0x20000ULL
@@ -109,68 +124,100 @@
 #define OFF_FADT  0x100
 #define OFF_MADT  0x300
 #define OFF_GTDT  0x600
-#define OFF_DSDT  0x700
+#define OFF_DSDT  0x780
+#define OFF_PPTT  0xB00      // v0.41：加了快取，搬到 DSDT 後面
 
 // v0.11：GPU0 旗標頁（ACPI NVS）與 DSDT 內 OperationRegion 位址佔位值
-#define KLIMT_GPU_FLAG_GUID   { 0x6b9c3f1e, 0x5d2a, 0x4c7b, { 0x9e, 0x41, 0x2a, 0x7d, 0x0c, 0x53, 0x91, 0xe8 } }
 #define GPU_FLAG_PLACEHOLDER  0x5A5AF000U
-STATIC EFI_GUID              mGpuFlagGuid = KLIMT_GPU_FLAG_GUID;
+STATIC EFI_GUID              mGpuFlagGuid = KLIMT_FLAG_PAGE_GUID;
 STATIC EFI_PHYSICAL_ADDRESS  mGpuFlag     = 0;
 STATIC EFI_STATUS            mGpuFlagSts  = EFI_NOT_STARTED;
 STATIC UINT32                mGpuPatchOff = 0;
 
-STATIC CONST UINT8  mDsdtAml[] = {   // source: tools/blobsrc/Dsdt_v0_11.asl；v0.11：iasl 產物（511 B，OEM rev 0x0B）
-  0x44, 0x53, 0x44, 0x54, 0xFF, 0x01, 0x00, 0x00, 0x02, 0x08, 0x4B, 0x4C,
+STATIC CONST UINT8  mDsdtAml[] = {   // source: tools/blobsrc/Dsdt_v0_40.asl；iasl 產物（839 B，OEM rev 0x28）
+  0x44, 0x53, 0x44, 0x54, 0x47, 0x03, 0x00, 0x00, 0x02, 0xE9, 0x4B, 0x4C,
   0x49, 0x4D, 0x54, 0x20, 0x4D, 0x54, 0x36, 0x39, 0x39, 0x31, 0x20, 0x20,
-  0x0B, 0x00, 0x00, 0x00, 0x49, 0x4E, 0x54, 0x4C, 0x28, 0x06, 0x23, 0x20,
-  0x10, 0x4A, 0x1D, 0x5F, 0x53, 0x42, 0x5F, 0x5B, 0x82, 0x24, 0x43, 0x50,
-  0x55, 0x30, 0x08, 0x5F, 0x48, 0x49, 0x44, 0x0D, 0x41, 0x43, 0x50, 0x49,
-  0x30, 0x30, 0x30, 0x37, 0x00, 0x08, 0x5F, 0x55, 0x49, 0x44, 0x00, 0x14,
-  0x09, 0x5F, 0x53, 0x54, 0x41, 0x00, 0xA4, 0x0A, 0x0F, 0x5B, 0x82, 0x4A,
-  0x04, 0x55, 0x53, 0x42, 0x30, 0x08, 0x5F, 0x48, 0x49, 0x44, 0x0D, 0x50,
-  0x4E, 0x50, 0x30, 0x44, 0x31, 0x30, 0x00, 0x08, 0x5F, 0x55, 0x49, 0x44,
+  0x28, 0x00, 0x00, 0x00, 0x49, 0x4E, 0x54, 0x4C, 0x28, 0x06, 0x23, 0x20,
+  0x10, 0x42, 0x32, 0x5F, 0x53, 0x42, 0x5F, 0x5B, 0x80, 0x47, 0x46, 0x4C,
+  0x47, 0x00, 0x0C, 0x00, 0xF0, 0x5A, 0x5A, 0x0A, 0x20, 0x5B, 0x81, 0x1F,
+  0x47, 0x46, 0x4C, 0x47, 0x03, 0x47, 0x4D, 0x41, 0x47, 0x20, 0x47, 0x56,
+  0x45, 0x52, 0x20, 0x47, 0x52, 0x45, 0x53, 0x20, 0x47, 0x53, 0x45, 0x51,
+  0x20, 0x43, 0x4D, 0x53, 0x4B, 0x20, 0x14, 0x17, 0x43, 0x53, 0x54, 0x41,
+  0x01, 0xA0, 0x0E, 0x7B, 0x7A, 0x43, 0x4D, 0x53, 0x4B, 0x68, 0x00, 0x01,
+  0x00, 0xA4, 0x0A, 0x0F, 0xA4, 0x00, 0x5B, 0x82, 0x24, 0x43, 0x50, 0x55,
+  0x30, 0x08, 0x5F, 0x48, 0x49, 0x44, 0x0D, 0x41, 0x43, 0x50, 0x49, 0x30,
+  0x30, 0x30, 0x37, 0x00, 0x08, 0x5F, 0x55, 0x49, 0x44, 0x00, 0x14, 0x09,
+  0x5F, 0x53, 0x54, 0x41, 0x00, 0xA4, 0x0A, 0x0F, 0x5B, 0x82, 0x27, 0x43,
+  0x50, 0x55, 0x31, 0x08, 0x5F, 0x48, 0x49, 0x44, 0x0D, 0x41, 0x43, 0x50,
+  0x49, 0x30, 0x30, 0x30, 0x37, 0x00, 0x08, 0x5F, 0x55, 0x49, 0x44, 0x01,
+  0x14, 0x0C, 0x5F, 0x53, 0x54, 0x41, 0x00, 0xA4, 0x43, 0x53, 0x54, 0x41,
+  0x01, 0x5B, 0x82, 0x29, 0x43, 0x50, 0x55, 0x32, 0x08, 0x5F, 0x48, 0x49,
+  0x44, 0x0D, 0x41, 0x43, 0x50, 0x49, 0x30, 0x30, 0x30, 0x37, 0x00, 0x08,
+  0x5F, 0x55, 0x49, 0x44, 0x0A, 0x02, 0x14, 0x0D, 0x5F, 0x53, 0x54, 0x41,
+  0x00, 0xA4, 0x43, 0x53, 0x54, 0x41, 0x0A, 0x02, 0x5B, 0x82, 0x29, 0x43,
+  0x50, 0x55, 0x33, 0x08, 0x5F, 0x48, 0x49, 0x44, 0x0D, 0x41, 0x43, 0x50,
+  0x49, 0x30, 0x30, 0x30, 0x37, 0x00, 0x08, 0x5F, 0x55, 0x49, 0x44, 0x0A,
+  0x03, 0x14, 0x0D, 0x5F, 0x53, 0x54, 0x41, 0x00, 0xA4, 0x43, 0x53, 0x54,
+  0x41, 0x0A, 0x03, 0x5B, 0x82, 0x29, 0x43, 0x50, 0x55, 0x34, 0x08, 0x5F,
+  0x48, 0x49, 0x44, 0x0D, 0x41, 0x43, 0x50, 0x49, 0x30, 0x30, 0x30, 0x37,
+  0x00, 0x08, 0x5F, 0x55, 0x49, 0x44, 0x0A, 0x04, 0x14, 0x0D, 0x5F, 0x53,
+  0x54, 0x41, 0x00, 0xA4, 0x43, 0x53, 0x54, 0x41, 0x0A, 0x04, 0x5B, 0x82,
+  0x29, 0x43, 0x50, 0x55, 0x35, 0x08, 0x5F, 0x48, 0x49, 0x44, 0x0D, 0x41,
+  0x43, 0x50, 0x49, 0x30, 0x30, 0x30, 0x37, 0x00, 0x08, 0x5F, 0x55, 0x49,
+  0x44, 0x0A, 0x05, 0x14, 0x0D, 0x5F, 0x53, 0x54, 0x41, 0x00, 0xA4, 0x43,
+  0x53, 0x54, 0x41, 0x0A, 0x05, 0x5B, 0x82, 0x29, 0x43, 0x50, 0x55, 0x36,
+  0x08, 0x5F, 0x48, 0x49, 0x44, 0x0D, 0x41, 0x43, 0x50, 0x49, 0x30, 0x30,
+  0x30, 0x37, 0x00, 0x08, 0x5F, 0x55, 0x49, 0x44, 0x0A, 0x06, 0x14, 0x0D,
+  0x5F, 0x53, 0x54, 0x41, 0x00, 0xA4, 0x43, 0x53, 0x54, 0x41, 0x0A, 0x06,
+  0x5B, 0x82, 0x29, 0x43, 0x50, 0x55, 0x37, 0x08, 0x5F, 0x48, 0x49, 0x44,
+  0x0D, 0x41, 0x43, 0x50, 0x49, 0x30, 0x30, 0x30, 0x37, 0x00, 0x08, 0x5F,
+  0x55, 0x49, 0x44, 0x0A, 0x07, 0x14, 0x0D, 0x5F, 0x53, 0x54, 0x41, 0x00,
+  0xA4, 0x43, 0x53, 0x54, 0x41, 0x0A, 0x07, 0x5B, 0x82, 0x4A, 0x04, 0x55,
+  0x53, 0x42, 0x30, 0x08, 0x5F, 0x48, 0x49, 0x44, 0x0D, 0x50, 0x4E, 0x50,
+  0x30, 0x44, 0x31, 0x30, 0x00, 0x08, 0x5F, 0x55, 0x49, 0x44, 0x00, 0x08,
+  0x5F, 0x43, 0x43, 0x41, 0x00, 0x14, 0x09, 0x5F, 0x53, 0x54, 0x41, 0x00,
+  0xA4, 0x0A, 0x0F, 0x08, 0x5F, 0x43, 0x52, 0x53, 0x11, 0x1A, 0x0A, 0x17,
+  0x86, 0x09, 0x00, 0x01, 0x00, 0x00, 0x70, 0x16, 0x00, 0x10, 0x00, 0x00,
+  0x89, 0x06, 0x00, 0x01, 0x01, 0x78, 0x02, 0x00, 0x00, 0x79, 0x00, 0x5B,
+  0x82, 0x47, 0x06, 0x55, 0x46, 0x53, 0x30, 0x08, 0x5F, 0x48, 0x49, 0x44,
+  0x0D, 0x4B, 0x4C, 0x4D, 0x54, 0x30, 0x30, 0x30, 0x33, 0x00, 0x08, 0x5F,
+  0x55, 0x49, 0x44, 0x00, 0x08, 0x5F, 0x43, 0x49, 0x44, 0x0D, 0x43, 0x43,
+  0x5F, 0x30, 0x31, 0x30, 0x39, 0x30, 0x31, 0x00, 0x08, 0x5F, 0x43, 0x4C,
+  0x53, 0x12, 0x06, 0x03, 0x01, 0x0A, 0x09, 0x01, 0x08, 0x5F, 0x43, 0x43,
+  0x41, 0x00, 0x14, 0x09, 0x5F, 0x53, 0x54, 0x41, 0x00, 0xA4, 0x0A, 0x0F,
+  0x08, 0x5F, 0x43, 0x52, 0x53, 0x11, 0x1A, 0x0A, 0x17, 0x86, 0x09, 0x00,
+  0x01, 0x00, 0x00, 0x81, 0x16, 0x00, 0x30, 0x00, 0x00, 0x89, 0x06, 0x00,
+  0x01, 0x01, 0x60, 0x01, 0x00, 0x00, 0x79, 0x00, 0x5B, 0x82, 0x4E, 0x04,
+  0x54, 0x43, 0x48, 0x30, 0x08, 0x5F, 0x48, 0x49, 0x44, 0x0D, 0x4B, 0x4C,
+  0x4D, 0x54, 0x30, 0x30, 0x30, 0x31, 0x00, 0x08, 0x5F, 0x55, 0x49, 0x44,
   0x00, 0x08, 0x5F, 0x43, 0x43, 0x41, 0x00, 0x14, 0x09, 0x5F, 0x53, 0x54,
-  0x41, 0x00, 0xA4, 0x0A, 0x0F, 0x08, 0x5F, 0x43, 0x52, 0x53, 0x11, 0x1A,
-  0x0A, 0x17, 0x86, 0x09, 0x00, 0x01, 0x00, 0x00, 0x70, 0x16, 0x00, 0x10,
-  0x00, 0x00, 0x89, 0x06, 0x00, 0x01, 0x01, 0x78, 0x02, 0x00, 0x00, 0x79,
-  0x00, 0x5B, 0x82, 0x47, 0x06, 0x55, 0x46, 0x53, 0x30, 0x08, 0x5F, 0x48,
-  0x49, 0x44, 0x0D, 0x4B, 0x4C, 0x4D, 0x54, 0x30, 0x30, 0x30, 0x33, 0x00,
-  0x08, 0x5F, 0x55, 0x49, 0x44, 0x00, 0x08, 0x5F, 0x43, 0x49, 0x44, 0x0D,
-  0x43, 0x43, 0x5F, 0x30, 0x31, 0x30, 0x39, 0x30, 0x31, 0x00, 0x08, 0x5F,
-  0x43, 0x4C, 0x53, 0x12, 0x06, 0x03, 0x01, 0x0A, 0x09, 0x01, 0x08, 0x5F,
-  0x43, 0x43, 0x41, 0x00, 0x14, 0x09, 0x5F, 0x53, 0x54, 0x41, 0x00, 0xA4,
-  0x0A, 0x0F, 0x08, 0x5F, 0x43, 0x52, 0x53, 0x11, 0x1A, 0x0A, 0x17, 0x86,
-  0x09, 0x00, 0x01, 0x00, 0x00, 0x81, 0x16, 0x00, 0x30, 0x00, 0x00, 0x89,
-  0x06, 0x00, 0x01, 0x01, 0x60, 0x01, 0x00, 0x00, 0x79, 0x00, 0x5B, 0x82,
-  0x4E, 0x04, 0x54, 0x43, 0x48, 0x30, 0x08, 0x5F, 0x48, 0x49, 0x44, 0x0D,
-  0x4B, 0x4C, 0x4D, 0x54, 0x30, 0x30, 0x30, 0x31, 0x00, 0x08, 0x5F, 0x55,
-  0x49, 0x44, 0x00, 0x08, 0x5F, 0x43, 0x43, 0x41, 0x00, 0x14, 0x09, 0x5F,
-  0x53, 0x54, 0x41, 0x00, 0xA4, 0x0A, 0x0F, 0x08, 0x5F, 0x43, 0x52, 0x53,
-  0x11, 0x1D, 0x0A, 0x1A, 0x86, 0x09, 0x00, 0x01, 0x00, 0x00, 0x1D, 0x16,
-  0x00, 0x01, 0x00, 0x00, 0x86, 0x09, 0x00, 0x01, 0x00, 0xD0, 0x02, 0x10,
-  0x00, 0x10, 0x00, 0x00, 0x79, 0x00, 0x5B, 0x80, 0x47, 0x46, 0x4C, 0x47,
-  0x00, 0x0C, 0x00, 0xF0, 0x5A, 0x5A, 0x0A, 0x10, 0x5B, 0x81, 0x1A, 0x47,
-  0x46, 0x4C, 0x47, 0x03, 0x47, 0x4D, 0x41, 0x47, 0x20, 0x47, 0x56, 0x45,
-  0x52, 0x20, 0x47, 0x52, 0x45, 0x53, 0x20, 0x47, 0x53, 0x45, 0x51, 0x20,
-  0x5B, 0x82, 0x4D, 0x07, 0x47, 0x50, 0x55, 0x30, 0x08, 0x5F, 0x48, 0x49,
-  0x44, 0x0D, 0x4B, 0x4C, 0x4D, 0x54, 0x30, 0x30, 0x31, 0x30, 0x00, 0x08,
-  0x5F, 0x55, 0x49, 0x44, 0x00, 0x08, 0x5F, 0x43, 0x43, 0x41, 0x00, 0x14,
-  0x17, 0x5F, 0x53, 0x54, 0x41, 0x00, 0xA0, 0x0E, 0x93, 0x47, 0x4D, 0x41,
-  0x47, 0x0C, 0x47, 0x50, 0x55, 0x30, 0xA4, 0x0A, 0x0F, 0xA4, 0x00, 0x08,
-  0x5F, 0x43, 0x52, 0x53, 0x11, 0x3E, 0x0A, 0x3B, 0x86, 0x09, 0x00, 0x01,
-  0x00, 0x00, 0x00, 0x48, 0x00, 0x00, 0x48, 0x00, 0x86, 0x09, 0x00, 0x01,
-  0x00, 0xF0, 0x09, 0x4B, 0x00, 0x10, 0x00, 0x00, 0x86, 0x09, 0x00, 0x01,
-  0x00, 0x00, 0x17, 0x4B, 0x00, 0x10, 0x00, 0x00, 0x86, 0x09, 0x00, 0x01,
-  0x00, 0x00, 0x80, 0x4B, 0x00, 0x10, 0x00, 0x00, 0x89, 0x06, 0x00, 0x01,
-  0x01, 0x7E, 0x02, 0x00, 0x00, 0x79, 0x00,
+  0x41, 0x00, 0xA4, 0x0A, 0x0F, 0x08, 0x5F, 0x43, 0x52, 0x53, 0x11, 0x1D,
+  0x0A, 0x1A, 0x86, 0x09, 0x00, 0x01, 0x00, 0x00, 0x1D, 0x16, 0x00, 0x01,
+  0x00, 0x00, 0x86, 0x09, 0x00, 0x01, 0x00, 0xD0, 0x02, 0x10, 0x00, 0x10,
+  0x00, 0x00, 0x79, 0x00, 0x5B, 0x82, 0x4D, 0x07, 0x47, 0x50, 0x55, 0x30,
+  0x08, 0x5F, 0x48, 0x49, 0x44, 0x0D, 0x4B, 0x4C, 0x4D, 0x54, 0x30, 0x30,
+  0x31, 0x30, 0x00, 0x08, 0x5F, 0x55, 0x49, 0x44, 0x00, 0x08, 0x5F, 0x43,
+  0x43, 0x41, 0x00, 0x14, 0x17, 0x5F, 0x53, 0x54, 0x41, 0x00, 0xA0, 0x0E,
+  0x93, 0x47, 0x4D, 0x41, 0x47, 0x0C, 0x47, 0x50, 0x55, 0x30, 0xA4, 0x0A,
+  0x0F, 0xA4, 0x00, 0x08, 0x5F, 0x43, 0x52, 0x53, 0x11, 0x3E, 0x0A, 0x3B,
+  0x86, 0x09, 0x00, 0x01, 0x00, 0x00, 0x00, 0x48, 0x00, 0x00, 0x48, 0x00,
+  0x86, 0x09, 0x00, 0x01, 0x00, 0xF0, 0x09, 0x4B, 0x00, 0x10, 0x00, 0x00,
+  0x86, 0x09, 0x00, 0x01, 0x00, 0x00, 0x17, 0x4B, 0x00, 0x10, 0x00, 0x00,
+  0x86, 0x09, 0x00, 0x01, 0x00, 0x00, 0x80, 0x4B, 0x00, 0x10, 0x00, 0x00,
+  0x89, 0x06, 0x00, 0x01, 0x01, 0x7E, 0x02, 0x00, 0x00, 0x79, 0x00,
 };
 
-STATIC_ASSERT (sizeof (mDsdtAml) <= EFI_PAGE_SIZE - OFF_DSDT, "DSDT does not fit the ACPI page");
+STATIC_ASSERT (sizeof (mDsdtAml) <= OFF_PPTT - OFF_DSDT, "DSDT overlaps the PPTT");
+
+STATIC_ASSERT (OFF_MADT + sizeof (EFI_ACPI_6_3_MULTIPLE_APIC_DESCRIPTION_TABLE_HEADER) +
+               KLIMT_CPUS * sizeof (EFI_ACPI_6_3_GIC_STRUCTURE) + sizeof (EFI_ACPI_6_3_GIC_DISTRIBUTOR_STRUCTURE) +
+               sizeof (EFI_ACPI_6_3_GICR_STRUCTURE) <= OFF_GTDT, "MADT overlaps the GTDT");
+STATIC_ASSERT (OFF_GTDT + sizeof (EFI_ACPI_6_3_GENERIC_TIMER_DESCRIPTION_TABLE) <= OFF_DSDT, "GTDT overlaps the DSDT");
 
 #pragma pack(1)
 typedef struct {
   EFI_ACPI_DESCRIPTION_HEADER  Header;
-  UINT64                       Entry[3];
+  UINT64                       Entry[4];
 } KLIMT_XSDT;
 #pragma pack()
 
@@ -301,65 +348,46 @@ PatchGpuFlagAddress (
 }
 
 /**
-  在 Base 開始的一頁裡建好所有表。回傳 MADT 中 GICC 的數量。
+  v0.40：MADT。開機核心第一（ACPI 規定），其餘照 mCpuOrder；ACPI processor UID＝在表裡的順序。
+  開機核心以外標 Online Capable、不標 Enabled：ApBridgeDxe 測過才會啟用，沒人測就是單核。
 **/
+STATIC CONST UINT8  mCpuOrder[KLIMT_CPUS] = { 7, 4, 5, 6, 0, 1, 2, 3 };     // X925、X4、X4、X4、A720……；守信箱的 cpu3 最後
+
 STATIC
 UINT32
-BuildTables (
-  IN UINT8  *Base
+BuildMadt (
+  IN UINT8   *Base,
+  IN UINT32  BootCpu
   )
 {
-  EFI_ACPI_6_3_ROOT_SYSTEM_DESCRIPTION_POINTER          *Rsdp;
-  KLIMT_XSDT                                            *Xsdt;
-  EFI_ACPI_6_3_FIXED_ACPI_DESCRIPTION_TABLE             *Fadt;
-  EFI_ACPI_6_3_MULTIPLE_APIC_DESCRIPTION_TABLE_HEADER   *Madt;
-  EFI_ACPI_6_3_GIC_STRUCTURE                            *Gicc;
-  EFI_ACPI_6_3_GIC_DISTRIBUTOR_STRUCTURE                *Gicd;
-  EFI_ACPI_6_3_GICR_STRUCTURE                           *Gicr;
-  EFI_ACPI_6_3_GENERIC_TIMER_DESCRIPTION_TABLE          *Gtdt;
-  UINT8                                                 *Dsdt;
-  UINT8                                                 *p;
-  UINT32                                                Cpu;
-  UINT32                                                n;
+  EFI_ACPI_6_3_MULTIPLE_APIC_DESCRIPTION_TABLE_HEADER  *Madt;
+  EFI_ACPI_6_3_GIC_STRUCTURE                           *Gicc;
+  EFI_ACPI_6_3_GIC_DISTRIBUTOR_STRUCTURE               *Gicd;
+  EFI_ACPI_6_3_GICR_STRUCTURE                          *Gicr;
+  UINT8                                                *p;
+  UINT32                                               Cpu;
+  UINT32                                               i;
+  UINT32                                               n;
 
-  SetMem (Base, EFI_PAGE_SIZE, 0);
-  Rsdp = (EFI_ACPI_6_3_ROOT_SYSTEM_DESCRIPTION_POINTER *)(Base + OFF_RSDP);
-  Xsdt = (KLIMT_XSDT *)(Base + OFF_XSDT);
-  Fadt = (EFI_ACPI_6_3_FIXED_ACPI_DESCRIPTION_TABLE *)(Base + OFF_FADT);
   Madt = (EFI_ACPI_6_3_MULTIPLE_APIC_DESCRIPTION_TABLE_HEADER *)(Base + OFF_MADT);
-  Gtdt = (EFI_ACPI_6_3_GENERIC_TIMER_DESCRIPTION_TABLE *)(Base + OFF_GTDT);
-  Dsdt = Base + OFF_DSDT;
-
-  // DSDT：iasl 產物，已含正確校驗和
-  CopyMem (Dsdt, mDsdtAml, sizeof (mDsdtAml));
-  PatchGpuFlagAddress (Dsdt, (UINT32)sizeof (mDsdtAml));
-
-  // FADT
-  InitHeader (&Fadt->Header, SIGNATURE_32 ('F', 'A', 'C', 'P'), sizeof (*Fadt), EFI_ACPI_6_3_FIXED_ACPI_DESCRIPTION_TABLE_REVISION);
-  Fadt->PreferredPmProfile = EFI_ACPI_6_3_PM_PROFILE_TABLET;
-  Fadt->Flags              = EFI_ACPI_6_3_HW_REDUCED_ACPI;
-  Fadt->ArmBootArch        = EFI_ACPI_6_3_ARM_PSCI_COMPLIANT;            // PSCI_USE_HVC＝0 → SMC
-  Fadt->MinorVersion       = EFI_ACPI_6_3_FIXED_ACPI_DESCRIPTION_TABLE_MINOR_REVISION;
-  Fadt->XDsdt              = (UINT64)(UINTN)Dsdt;
-  FinishHeader (&Fadt->Header);
-
-  // MADT：GICC×遮罩 → GICD → GICR
+  SetMem (Madt, OFF_GTDT - OFF_MADT, 0);
   p = (UINT8 *)(Madt + 1);
   n = 0;
-  for (Cpu = 0; Cpu < 8; Cpu++) {
-    if (((KLIMT_ACPI_CPU_MASK >> Cpu) & 1) == 0) {
+  for (i = 0; i <= KLIMT_CPUS; i++) {
+    Cpu = (i == 0) ? BootCpu : mCpuOrder[i - 1];
+    if ((i != 0) && (Cpu == BootCpu)) {
       continue;
     }
 
     Gicc                                = (EFI_ACPI_6_3_GIC_STRUCTURE *)p;
     Gicc->Type                          = 0x0B;                          // GICC
     Gicc->Length                        = sizeof (*Gicc);
-    Gicc->CPUInterfaceNumber            = Cpu;
-    Gicc->AcpiProcessorUid              = Cpu;
-    Gicc->Flags                         = EFI_ACPI_6_3_GIC_ENABLED;
+    Gicc->CPUInterfaceNumber            = 0;                             // GICv3、沒有 GICv2 相容模式：規格要求 0
+    Gicc->AcpiProcessorUid              = n;
+    Gicc->Flags                         = (n == 0) ? EFI_ACPI_6_3_GIC_ENABLED : GICC_ONLINE_CAPABLE;
     Gicc->GICRBaseAddress               = 0;                             // 由 GICR 探索區提供
     Gicc->MPIDR                         = (UINT64)Cpu << 8;
-    Gicc->ProcessorPowerEfficiencyClass = (Cpu <= 3) ? 0 : ((Cpu == 7) ? 1 : 2);   // v0.3：依 DT capacity 714／937／1024
+    Gicc->ProcessorPowerEfficiencyClass = (Cpu <= 3) ? 0 : ((Cpu == 7) ? 2 : 1);   // A720、X4、X925
     p                                  += sizeof (*Gicc);
     n++;
   }
@@ -379,6 +407,234 @@ BuildTables (
   InitHeader (&Madt->Header, SIGNATURE_32 ('A', 'P', 'I', 'C'), (UINT32)(p - (UINT8 *)Madt),
               EFI_ACPI_6_3_MULTIPLE_APIC_DESCRIPTION_TABLE_REVISION);
   FinishHeader (&Madt->Header);
+  return n;
+}
+
+/**
+  PPTT（ACPI 6.4，第 3 版）：一個實體封裝，底下 8 個核心（UID 0～7，順序同 MADT）。
+  ACPI 規定 Arm 的表要填滿所有快取欄位；清單只列擁有者自己的快取，共用的快取由共用者的上層節點擁有。所以：
+  核心擁有 L1D、L1I（兩者的下一層都是自己的 L2），L2 的下一層是 0；L3 只由封裝擁有，全表一份。每個快取一個不重複的 ID。
+  大小：L1 64+64 KB，L2 A720 512 KB、X4 1 MB、X925 2 MB，L3 12 MB。L1 4 路、L2 8 路是這幾種核心公開的規格；
+  開機核心那一型與 L3 的路數直接讀 CCSIDR_EL1，讀到的大小不符時才用這裡的值。
+**/
+#define CORE_TYPES  3
+
+#pragma pack(1)
+typedef struct {
+  EFI_ACPI_6_4_PPTT_STRUCTURE_PROCESSOR    Node;
+  UINT32                                   Cache[2];             // L1D、L1I；L2 由它們的「下一層」連到
+  EFI_ACPI_6_4_PPTT_STRUCTURE_CACHE        L1D;
+  EFI_ACPI_6_4_PPTT_STRUCTURE_CACHE        L1I;
+  EFI_ACPI_6_4_PPTT_STRUCTURE_CACHE        L2;
+} KLIMT_PPTT_CORE;
+
+typedef struct {
+  EFI_ACPI_6_4_PROCESSOR_PROPERTIES_TOPOLOGY_TABLE_HEADER    Header;
+  EFI_ACPI_6_4_PPTT_STRUCTURE_PROCESSOR                      Package;
+  UINT32                                                     PackageCache;   // L3
+  EFI_ACPI_6_4_PPTT_STRUCTURE_CACHE                          L3;
+  KLIMT_PPTT_CORE                                            Core[KLIMT_CPUS];
+} KLIMT_PPTT;
+#pragma pack()
+
+STATIC_ASSERT (OFF_PPTT + sizeof (KLIMT_PPTT) <= EFI_PAGE_SIZE, "PPTT does not fit the ACPI page");
+
+/** Ways of a cache of the running core (level 1..3); 0 if it does not have the expected size. **/
+STATIC
+UINT32
+CacheWays (
+  IN UINT32   Level,
+  IN BOOLEAN  Instruction,
+  IN UINT32   Size
+  )
+{
+  UINT64  Clidr;
+  UINT64  Mmfr2;
+  UINT64  Id;
+  UINT64  Type;
+  UINT32  Ways;
+  UINT32  Sets;
+  UINT32  Line;
+
+  __asm__ volatile ("mrs %0, clidr_el1; mrs %1, id_aa64mmfr2_el1" : "=r" (Clidr), "=r" (Mmfr2));
+  Type = (Clidr >> (3 * (Level - 1))) & 7;                               // 1 I、2 D、3 I＋D、4 unified
+  if ((Type == 0) || ((Type == 4) && Instruction) || ((Type == 1) && !Instruction) || ((Type == 2) && Instruction)) {
+    return 0;
+  }
+
+  __asm__ volatile ("msr csselr_el1, %1; isb; mrs %0, ccsidr_el1" : "=r" (Id) : "r" ((UINT64)(((Level - 1) << 1) | (Instruction ? 1 : 0))));
+  Line = 16u << (Id & 7);
+  if (((Mmfr2 >> 20) & 0xF) != 0) {                                      // FEAT_CCIDX
+    Ways = (UINT32)((Id >> 3) & 0x1FFFFF) + 1;
+    Sets = (UINT32)((Id >> 32) & 0xFFFFFF) + 1;
+  } else {
+    Ways = (UINT32)((Id >> 3) & 0x3FF) + 1;
+    Sets = (UINT32)((Id >> 13) & 0x7FFF) + 1;
+  }
+
+  return ((Line == 64) && (Ways <= 255) && ((UINT64)Ways * Sets * Line == Size)) ? Ways : 0;
+}
+
+STATIC
+VOID
+PpttCache (
+  OUT EFI_ACPI_6_4_PPTT_STRUCTURE_CACHE  *Cache,
+  IN  UINT32                             Size,
+  IN  UINT32                             Ways,
+  IN  UINT8                              Type,
+  IN  UINT32                             Next,
+  IN  UINT32                             Id
+  )
+{
+  Cache->Type                       = EFI_ACPI_6_4_PPTT_TYPE_CACHE;
+  Cache->Length                     = sizeof (*Cache);
+  Cache->Flags.SizePropertyValid    = 1;
+  Cache->Flags.NumberOfSetsValid    = 1;
+  Cache->Flags.AssociativityValid   = 1;
+  Cache->Flags.AllocationTypeValid  = 1;
+  Cache->Flags.CacheTypeValid       = 1;
+  Cache->Flags.WritePolicyValid     = 1;
+  Cache->Flags.LineSizeValid        = 1;
+  Cache->Flags.CacheIdValid         = 1;
+  Cache->NextLevelOfCache           = Next;
+  Cache->Size                       = Size;
+  Cache->NumberOfSets               = Size / 64 / Ways;
+  Cache->Associativity              = (UINT8)Ways;
+  Cache->Attributes.AllocationType  = (Type == EFI_ACPI_6_4_CACHE_ATTRIBUTES_CACHE_TYPE_INSTRUCTION) ?
+                                      EFI_ACPI_6_4_CACHE_ATTRIBUTES_ALLOCATION_READ :
+                                      EFI_ACPI_6_4_CACHE_ATTRIBUTES_ALLOCATION_READ_WRITE;
+  Cache->Attributes.CacheType       = Type;
+  Cache->Attributes.WritePolicy     = EFI_ACPI_6_4_CACHE_ATTRIBUTES_WRITE_POLICY_WRITE_BACK;
+  Cache->LineSize                   = 64;
+  Cache->CacheId                    = Id;
+}
+
+STATIC
+VOID
+BuildPptt (
+  IN UINT8   *Base,
+  IN UINT32  BootCpu
+  )
+{
+  STATIC CONST UINT32  L2Size[CORE_TYPES] = { SIZE_512KB, SIZE_1MB, SIZE_2MB };         // A720、X4、X925
+  UINT32               Ways[CORE_TYPES][3];                                             // L1D、L1I、L2
+  KLIMT_PPTT           *Pptt;
+  KLIMT_PPTT_CORE      *Core;
+  UINT32               Cpu;
+  UINT32               Type;
+  UINT32               Offset;
+  UINT32               L3Ways;
+  UINT32               i;
+  UINT32               n;
+
+  for (i = 0; i < CORE_TYPES; i++) {
+    Ways[i][0] = 4;
+    Ways[i][1] = 4;
+    Ways[i][2] = 8;
+  }
+
+  Type = (BootCpu <= 3) ? 0 : ((BootCpu <= 6) ? 1 : 2);
+  n    = CacheWays (1, FALSE, SIZE_64KB);
+  Ways[Type][0] = (n != 0) ? n : Ways[Type][0];
+  n    = CacheWays (1, TRUE, SIZE_64KB);
+  Ways[Type][1] = (n != 0) ? n : Ways[Type][1];
+  n    = CacheWays (2, FALSE, L2Size[Type]);
+  Ways[Type][2] = (n != 0) ? n : Ways[Type][2];
+  L3Ways = CacheWays (3, FALSE, SIZE_8MB + SIZE_4MB);
+  L3Ways = (L3Ways != 0) ? L3Ways : 12;
+
+  Pptt = (KLIMT_PPTT *)(Base + OFF_PPTT);
+  ZeroMem (Pptt, sizeof (*Pptt));
+  Pptt->Package.Type                     = EFI_ACPI_6_4_PPTT_TYPE_PROCESSOR;
+  Pptt->Package.Length                   = sizeof (Pptt->Package) + sizeof (Pptt->PackageCache);
+  Pptt->Package.Flags.PhysicalPackage    = 1;
+  Pptt->Package.NumberOfPrivateResources = 1;
+  Pptt->PackageCache                     = OFFSET_OF (KLIMT_PPTT, L3);
+  PpttCache (&Pptt->L3, SIZE_8MB + SIZE_4MB, L3Ways, EFI_ACPI_6_4_CACHE_ATTRIBUTES_CACHE_TYPE_UNIFIED, 0, 1);
+
+  n = 0;
+  for (i = 0; i <= KLIMT_CPUS; i++) {                                    // 同 BuildMadt 的順序
+    Cpu = (i == 0) ? BootCpu : mCpuOrder[i - 1];
+    if ((i != 0) && (Cpu == BootCpu)) {
+      continue;
+    }
+
+    Type                                = (Cpu <= 3) ? 0 : ((Cpu <= 6) ? 1 : 2);
+    Core                                = &Pptt->Core[n];
+    Offset                              = (UINT32)((UINTN)Core - (UINTN)Pptt);
+    Core->Node.Type                     = EFI_ACPI_6_4_PPTT_TYPE_PROCESSOR;
+    Core->Node.Length                   = sizeof (Core->Node) + sizeof (Core->Cache);
+    Core->Node.Flags.AcpiProcessorIdValid = 1;
+    Core->Node.Flags.NodeIsALeaf        = 1;
+    Core->Node.Parent                   = OFFSET_OF (KLIMT_PPTT, Package);
+    Core->Node.AcpiProcessorId          = n;
+    Core->Node.NumberOfPrivateResources = ARRAY_SIZE (Core->Cache);
+    Core->Cache[0]                      = Offset + OFFSET_OF (KLIMT_PPTT_CORE, L1D);
+    Core->Cache[1]                      = Offset + OFFSET_OF (KLIMT_PPTT_CORE, L1I);
+    PpttCache (&Core->L1D, SIZE_64KB, Ways[Type][0], EFI_ACPI_6_4_CACHE_ATTRIBUTES_CACHE_TYPE_DATA,
+               Offset + OFFSET_OF (KLIMT_PPTT_CORE, L2), 0x10 * (n + 1) + 1);
+    PpttCache (&Core->L1I, SIZE_64KB, Ways[Type][1], EFI_ACPI_6_4_CACHE_ATTRIBUTES_CACHE_TYPE_INSTRUCTION,
+               Offset + OFFSET_OF (KLIMT_PPTT_CORE, L2), 0x10 * (n + 1) + 2);
+    PpttCache (&Core->L2, L2Size[Type], Ways[Type][2], EFI_ACPI_6_4_CACHE_ATTRIBUTES_CACHE_TYPE_UNIFIED, 0,
+               0x10 * (n + 1) + 3);
+    n++;
+  }
+
+  InitHeader (&Pptt->Header.Header, SIGNATURE_32 ('P', 'P', 'T', 'T'), sizeof (*Pptt),
+              EFI_ACPI_6_4_PROCESSOR_PROPERTIES_TOPOLOGY_TABLE_REVISION);
+  FinishHeader (&Pptt->Header.Header);
+}
+
+STATIC
+UINT32
+CurrentAff1 (
+  VOID
+  )
+{
+  UINT64  Mpidr;
+
+  __asm__ volatile ("mrs %0, mpidr_el1" : "=r" (Mpidr));
+  return (UINT32)((Mpidr >> 8) & 0xFF);
+}
+
+/**
+  在 Base 開始的一頁裡建好所有表。回傳 MADT 中 GICC 的數量。
+**/
+STATIC
+UINT32
+BuildTables (
+  IN UINT8  *Base
+  )
+{
+  EFI_ACPI_6_3_ROOT_SYSTEM_DESCRIPTION_POINTER          *Rsdp;
+  KLIMT_XSDT                                            *Xsdt;
+  EFI_ACPI_6_3_FIXED_ACPI_DESCRIPTION_TABLE             *Fadt;
+  EFI_ACPI_6_3_GENERIC_TIMER_DESCRIPTION_TABLE          *Gtdt;
+  UINT8                                                 *Dsdt;
+  UINT32                                                n;
+
+  SetMem (Base, EFI_PAGE_SIZE, 0);
+  Rsdp = (EFI_ACPI_6_3_ROOT_SYSTEM_DESCRIPTION_POINTER *)(Base + OFF_RSDP);
+  Xsdt = (KLIMT_XSDT *)(Base + OFF_XSDT);
+  Fadt = (EFI_ACPI_6_3_FIXED_ACPI_DESCRIPTION_TABLE *)(Base + OFF_FADT);
+  Gtdt = (EFI_ACPI_6_3_GENERIC_TIMER_DESCRIPTION_TABLE *)(Base + OFF_GTDT);
+  Dsdt = Base + OFF_DSDT;
+
+  // DSDT：iasl 產物，已含正確校驗和
+  CopyMem (Dsdt, mDsdtAml, sizeof (mDsdtAml));
+  PatchGpuFlagAddress (Dsdt, (UINT32)sizeof (mDsdtAml));
+
+  // FADT
+  InitHeader (&Fadt->Header, SIGNATURE_32 ('F', 'A', 'C', 'P'), sizeof (*Fadt), EFI_ACPI_6_3_FIXED_ACPI_DESCRIPTION_TABLE_REVISION);
+  Fadt->PreferredPmProfile = EFI_ACPI_6_3_PM_PROFILE_TABLET;
+  Fadt->Flags              = EFI_ACPI_6_3_HW_REDUCED_ACPI;
+  Fadt->ArmBootArch        = EFI_ACPI_6_3_ARM_PSCI_COMPLIANT;            // PSCI_USE_HVC＝0 → SMC
+  Fadt->MinorVersion       = EFI_ACPI_6_3_FIXED_ACPI_DESCRIPTION_TABLE_MINOR_REVISION;
+  Fadt->XDsdt              = (UINT64)(UINTN)Dsdt;
+  FinishHeader (&Fadt->Header);
+
+  n = BuildMadt (Base, CurrentAff1 ());
+  BuildPptt (Base, CurrentAff1 ());
 
   // GTDT
   InitHeader (&Gtdt->Header, SIGNATURE_32 ('G', 'T', 'D', 'T'), sizeof (*Gtdt), EFI_ACPI_6_3_GENERIC_TIMER_DESCRIPTION_TABLE_REVISION);
@@ -397,8 +653,9 @@ BuildTables (
   // XSDT
   InitHeader (&Xsdt->Header, SIGNATURE_32 ('X', 'S', 'D', 'T'), sizeof (*Xsdt), EFI_ACPI_6_3_EXTENDED_SYSTEM_DESCRIPTION_TABLE_REVISION);
   Xsdt->Entry[0] = (UINT64)(UINTN)Fadt;
-  Xsdt->Entry[1] = (UINT64)(UINTN)Madt;
+  Xsdt->Entry[1] = (UINT64)(UINTN)(Base + OFF_MADT);
   Xsdt->Entry[2] = (UINT64)(UINTN)Gtdt;
+  Xsdt->Entry[3] = (UINT64)(UINTN)(Base + OFF_PPTT);
   FinishHeader (&Xsdt->Header);
 
   // RSDP（rev 2）：前 20 bytes 一個校驗和，全部 36 bytes 再一個
@@ -447,7 +704,7 @@ SelfCheck (
   }
 
   if (Rsdp == NULL) {
-    Log (C_YELLOW, "ACPI v0.11 no RSDP in config table (install %r)", mInstallStatus);
+    Log (C_YELLOW, "ACPI v0.43 no RSDP in config table (install %r)", mInstallStatus);
     return;
   }
 
@@ -462,7 +719,7 @@ SelfCheck (
     Bad++;
   }
 
-  Log (C_CYAN, "ACPI v0.11 RSDP@%p rev=%u XSDT@%lx n=%u (own=%lx)", Rsdp, Rsdp->Revision, Rsdp->XsdtAddress, (UINT32)Count, mTables);
+  Log (C_CYAN, "ACPI v0.43 RSDP@%p rev=%u XSDT@%lx n=%u (own=%lx)", Rsdp, Rsdp->Revision, Rsdp->XsdtAddress, (UINT32)Count, mTables);
   for (i = 0; i < Count; i++) {
     CopyMem (&Addr, (UINT8 *)Xsdt + sizeof (*Xsdt) + i * 8, 8);
     T = (EFI_ACPI_DESCRIPTION_HEADER *)(UINTN)Addr;
@@ -513,9 +770,9 @@ SelfCheck (
     Bad++;
   }
 
-  Log ((mGpuFlag != 0) ? C_CYAN : C_YELLOW, "ACPI v0.11 GPU0 flag page %lx (%r) aml patch @%x, GMAG %08x (GPU0 %a until KlimtGpuProbeDxe sets it)",
+  Log ((mGpuFlag != 0) ? C_CYAN : C_YELLOW, "ACPI v0.43 GPU0 flag page %lx (%r) aml patch @%x, GMAG %08x (GPU0 %a until KlimtGpuProbeDxe sets it)",
     mGpuFlag, mGpuFlagSts, mGpuPatchOff, (mGpuFlag != 0) ? *(volatile UINT32 *)(UINTN)mGpuFlag : 0, "hidden");
-  Log ((Bad == 0) ? C_GREEN : C_YELLOW, "ACPI v0.11 self-check %a (bad=%u)", (Bad == 0) ? "PASS" : "FAIL", Bad);
+  Log ((Bad == 0) ? C_GREEN : C_YELLOW, "ACPI v0.43 self-check %a (bad=%u)", (Bad == 0) ? "PASS" : "FAIL", Bad);
 }
 
 #if KLIMT_CPU_BOOST
@@ -552,18 +809,6 @@ CpuLoopRate (
 #else
   return 1;
 #endif
-}
-
-STATIC
-UINT32
-CurrentAff1 (
-  VOID
-  )
-{
-  UINT64  Mpidr;
-
-  __asm__ volatile ("mrs %0, mpidr_el1" : "=r" (Mpidr));
-  return (UINT32)((Mpidr >> 8) & 0xFF);
 }
 
 STATIC
@@ -640,45 +885,30 @@ CpuBoost (
 #endif
 
 /**
-  v0.9：MADT 只有一個 GICC（KLIMT_ACPI_CPU_MASK 0x01）。KlimtCpuSwitchDxe 把 UEFI 搬到別的核心後，Windows 的開機核心
-  就是「目前核心」——把那個 GICC 的 MPIDR／效率等級改成目前核心並重算 MADT 校驗和（XSDT 指標不變）。
+  v0.40：KlimtCpuSwitchDxe 把 UEFI 搬到別的核心後，Windows 的開機核心就是「目前核心」——以它為第一顆重建 MADT
+  （位址不變，XSDT 不用改）。
 **/
 STATIC
 VOID
-PatchBootCpu (
+RebuildForBootCpu (
   VOID
   )
 {
-  EFI_ACPI_6_3_MULTIPLE_APIC_DESCRIPTION_TABLE_HEADER  *Madt;
-  EFI_ACPI_6_3_GIC_STRUCTURE                           *Gicc;
-  UINT64                                               Mpidr;
-  UINT64                                               Aff;
-  UINT64                                               Old;
-  UINT32                                               Aff1;
+  UINT32  Boot;
 
-  if ((mTables == 0) || (KLIMT_ACPI_CPU_MASK != 0x01)) {
+  if (mTables == 0) {
     return;
   }
 
-  __asm__ volatile ("mrs %0, mpidr_el1" : "=r" (Mpidr));
-  Aff  = Mpidr & 0xFF00FFFFFFULL;
-  Aff1 = (UINT32)((Mpidr >> 8) & 0xFF);
-  Madt = (EFI_ACPI_6_3_MULTIPLE_APIC_DESCRIPTION_TABLE_HEADER *)(UINTN)(mTables + OFF_MADT);
-  Gicc = (EFI_ACPI_6_3_GIC_STRUCTURE *)(Madt + 1);
-  if ((Gicc->Type != 0x0B) || (Gicc->MPIDR == Aff)) {
+  Boot = CurrentAff1 ();
+  if (Boot >= KLIMT_CPUS) {
+    Log (C_RED, "ACPI MADT: unexpected boot core %x", Boot);
     return;
   }
 
-  if (Aff1 == 3) {                                         // cpu3 是送幀核心，絕不能當 Windows 開機核心
-    Log (C_RED, "ACPI MADT boot cpu is cpu3 (refresh core) -> not patched");
-    return;
-  }
-
-  Old                                 = Gicc->MPIDR;
-  Gicc->MPIDR                         = Aff;
-  Gicc->ProcessorPowerEfficiencyClass = (Aff1 <= 3) ? 0 : ((Aff1 == 7) ? 1 : 2);
-  FinishHeader (&Madt->Header);
-  Log (C_GREEN, "ACPI MADT GICC mpidr %lx -> %lx (boot core moved)", Old, Aff);
+  (VOID)BuildMadt ((UINT8 *)(UINTN)mTables, Boot);
+  BuildPptt ((UINT8 *)(UINTN)mTables, Boot);
+  Log (C_GREEN, "ACPI MADT rebuilt: boot cpu%u, %u others wait for the core test", Boot, KLIMT_CPUS - 1);
 }
 
 STATIC
@@ -690,7 +920,7 @@ OnReadyToBoot (
   )
 {
   gBS->CloseEvent (Event);
-  PatchBootCpu ();                                         // v0.9：先改 MADT，自我檢查才會印到新值
+  RebuildForBootCpu ();                                    // v0.40：先改 MADT，自我檢查才會印到新值
   SelfCheck ();
 #if KLIMT_CPU_BOOST
   CpuBoost ();                                             // v0.10：照原廠流程把目前核心調到 CPU_BOOST_MHZ
@@ -712,6 +942,7 @@ KlimtAcpiDxeEntry (
     mGpuFlag = 0;
   } else {
     SetMem ((VOID *)(UINTN)mGpuFlag, EFI_PAGE_SIZE, 0);
+    *(UINT32 *)(UINTN)(mGpuFlag + KLIMT_FLAG_CPUS) = 1;    // v0.40：只有 CPU0，其餘由 Boot Menu 照實測結果加
     mGpuFlagSts = gBS->InstallConfigurationTable (&mGpuFlagGuid, (VOID *)(UINTN)mGpuFlag);
     if (EFI_ERROR (mGpuFlagSts)) {
       gBS->FreePages (mGpuFlag, 1);

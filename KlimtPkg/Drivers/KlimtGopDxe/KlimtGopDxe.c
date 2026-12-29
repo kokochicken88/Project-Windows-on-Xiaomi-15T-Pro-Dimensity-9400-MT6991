@@ -46,7 +46,7 @@
   V8.8（2026-10-06 第二輪審查）：G07 主控台大面積填色（ClearScreen）後，flush tick 依固定槽位重畫診斷環並印
   `LOG REPAINT #n`——以前清屏前印的行（END-OF-DXE、WDT 等）會永遠消失；mLogCount 註解 % 40 更正為 % KLIMT_LOG_LINES。
   V8.7（2026-10-04 全模組審查）：診斷字串讀取先比邊界再讀內容（cppcheck arrayIndexThenCheck／OutOfBounds）；行為不變。
-  V8.6（2026-10-01，另一位 AI 助手稽核 G01～G06，Claude 核對屬實後修正；正常路徑行為不變）：
+  V8.6（2026-10-01，另一位 AI 助手稽核 G01～G06，核對屬實後修正；正常路徑行為不變）：
     G01 ConOut 合併：只有 EFI_NOT_FOUND 才當「不存在」；其他讀取錯誤直接回錯、不寫（舊版會把既有 ConOut 蓋成只剩本 GOP）。
     G02 判斷 ConOut 是否已含本 GOP：逐節點走訪，整個 20 bytes vendor 節點（類型、長度、完整 GUID）相同才算（舊版只比 GUID 前 4 bytes）。
     G03 VideoToBltBuffer／BufferToVideo：BltBuffer 側位址做溢位與 4-byte 對齊檢查（極端 Delta／座標不得繞回）。
@@ -151,6 +151,7 @@
 #include <Guid/ConsoleOutDevice.h>
 #include <Guid/StandardErrorDevice.h>
 #include <Protocol/KlimtDiag.h>
+#include <KlimtQuiet.h>
 #include <KlimtBuildTag.h>                    // V9.1：建置指令依映像名稱產生（klimt-<tag>-boot.img → <tag>）
 
 #include "KlimtGopFont.h"
@@ -2733,7 +2734,9 @@ KlimtFlushTick (
   }
 
   mTickCount++;
-  if (((mTickCount % KLIMT_LOGFILE_PERIOD) == (KLIMT_LOGFILE_PERIOD / 2)) && (mDiagMode == KLIMT_DIAG_MODE_DEBUG)) {
+  if (((mTickCount % KLIMT_LOGFILE_PERIOD) == (KLIMT_LOGFILE_PERIOD / 2)) && (mDiagMode == KLIMT_DIAG_MODE_DEBUG) &&
+      !KlimtQuietNow ())
+  {
     KlimtLogFileTick ();                              // V8.9：與心跳錯開半週期（V9.6：只在 DEBUG）
   }
 
@@ -3140,6 +3143,7 @@ KlimtGopDxeEntry (
   // 4. 三個 protocol notify：SimpleTextOut / ConsoleOutDevice / StandardErrorDevice
   //    誰綁到我們的 handle 上，畫面上就會看到。
   //
+  KlimtQuietInit ();
   Status = gBS->CreateEvent (EVT_NOTIFY_SIGNAL, TPL_CALLBACK, KlimtStoNotify, NULL, &mStoEvent);
   if (!EFI_ERROR (Status)) {
     Status = gBS->RegisterProtocolNotify (&gEfiSimpleTextOutProtocolGuid, mStoEvent, &mStoReg);

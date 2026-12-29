@@ -15,7 +15,7 @@
       UpRequired 的匯流排（i2c6）上游沒開 → EFI_NOT_READY，wrap 與控制器一個位址都不碰。I2C5 已實機可用 →
       上游只記錄（順便在實機驗證這份解碼），不阻擋。本程式庫不主動開上游（原廠：寫 CLR 0x100000C8 gate 位 → 輪詢 FENC）。
 
-  v1.4（2026-09-30，另一位 AI 助手審查、Claude 核對屬實）：
+  v1.4（2026-09-30，另一位 AI 助手審查、核對屬實）：
     (1) KlimtI2cPrepare 在上游沒開或時脈閘開不了而提早返回時，Timing 等欄位不會填 → 進入時先把全部診斷欄位
         設成 0xFFFFFFFF（＝沒讀），呼叫端不必自己清零。
     (2) ClockEnabledByUs 只在 CLR 之後讀回確認閘已開才設 TRUE（v1.3 不論成敗都設 TRUE）。

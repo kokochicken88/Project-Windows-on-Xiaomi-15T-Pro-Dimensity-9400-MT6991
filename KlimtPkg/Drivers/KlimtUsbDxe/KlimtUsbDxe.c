@@ -37,7 +37,7 @@
 
   KlimtUsbDxe v3.4（USB2：改用 KlimtXhciDxe v1.3 診斷紀錄器＋xHCI slot 表，不再自己發 Hub 類別請求）
 
-  v3.4 另含第二輪外部審查（另一位 AI 助手，Claude 逐條核對屬實）的修正：
+  v3.4 另含第二輪外部審查（另一位 AI 助手，逐條核對屬實）的修正：
     (F1) OtgSet(FALSE)：0x108 寫入結果不再忽略；mUugSet 只在讀回確認 b0 與 UUG_FULLON 都清掉後才清（舊版第一次
          寫失敗就清旗標，重試只清 b0、UUG 殘留卻回成功）；0x114／0x41C 還原失敗保留存值、下次重試。
     (F2) CpRestoreMode／CpRestoreRest 回報成敗，I2C 寫入失敗時保留存值（舊版五筆全失敗仍清旗標、之後不再重試）；
@@ -102,7 +102,7 @@
         讓 Hub 在控制器運作中重新接上（只做一次）。
 
 
-  v3.1（2026-09-29 另一位 AI 助手以抽出函式重現 4 個錯誤，Claude 核對原始碼全部屬實）：
+  v3.1（2026-09-29 另一位 AI 助手以抽出函式重現 4 個錯誤，核對原始碼全部屬實）：
     (1) OnMonitor 的 HOLD 分支仍讀 PORTSC1（USB3 埠）判斷 CCS——v2.4 只改了 OtgWatch → 改讀 USB2 埠（mU2Port）。
         實機 USB2 在埠 2：TCPC 看不到 VBUS 時，舊碼會在保持期到期後誤把正在供電的 OTG 關掉。
     (2) OtgSet(FALSE) 不論 0x108 是否真的關掉都清 mOtgOn → 只有讀回 b0=0 才清；否則保持 mOtgOn=TRUE、
@@ -158,7 +158,7 @@
         PORT 的 chg 行只在有變化位時才印。
 
 
-  v2.2（2026-09-28 另一位 AI 助手審查，Claude 以原廠 .ko 逐指令核實後修正）：
+  v2.2（2026-09-28 另一位 AI 助手審查，以原廠 .ko 逐指令核實後修正）：
     (1) SPMI 讀取逾時時 SpmiRead 回 0xEE，v2.1 卻當有效值用：0xEE b2＝VBUS_PRESENT、(0xEE&3)==2＝SRC.Rd、
         VbusMv＝0x2EE×25＝18750 mV → 供電／插入都會被誤判；讀改寫還會把 0xEE 衍生值寫進 PMIC（0x108←EF 連
         UUG_FULLON、0x114←AE、0x135←CE、0x41C←AE、0x491←EC…），TcpcNormalMode 把 0xEE 存成 0x490 原值、EBS 寫回；
@@ -296,6 +296,7 @@
 #include <Guid/FileInfo.h>
 #include <Protocol/Usb2HostController.h>   // v3.1
 #include <Protocol/PciIo.h>
+#include <KlimtQuiet.h>
 
 #define USB_DELAY_100NS    (7ULL * 10 * 1000 * 1000)   // RTB 後 7 秒
 #define MON_PERIOD_100NS   (500ULL * 10 * 1000)        // 500 ms
@@ -2761,6 +2762,10 @@ OnVbusTest (
   UINTN      Nio;
   UINT32     V;
 
+  if (KlimtQuietNow ()) {
+    return;
+  }
+
   if ((mVtStage == 1) && (mVtTick == 0) && (mVtEvent != NULL)) {
     gBS->SetTimer (mVtEvent, TimerPeriodic, 10ULL * 1000 * 1000);
   }
@@ -3926,6 +3931,10 @@ OnEnumReport (
   BOOLEAN                       Quiet;
   BOOLEAN                       Changed;
 
+  if (KlimtQuietNow ()) {
+    return;
+  }
+
   mEnumRound++;
   XhciLayerReport ("layer", EFI_SUCCESS);            // v3.1：每輪都看一次控制器狀態
   H = NULL;
@@ -4167,6 +4176,7 @@ KlimtUsbDxeEntry (
   IN EFI_SYSTEM_TABLE  *SystemTable
   )
 {
+  KlimtQuietInit ();
   gBS->CreateEventEx (EVT_NOTIFY_SIGNAL, TPL_CALLBACK, OnReadyToBoot, NULL, &gEfiEventReadyToBootGuid, &mRtbEvent);
   return EFI_SUCCESS;
 }

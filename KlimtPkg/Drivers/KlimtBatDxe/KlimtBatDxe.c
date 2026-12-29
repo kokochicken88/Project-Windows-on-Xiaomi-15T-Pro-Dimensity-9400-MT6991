@@ -26,6 +26,7 @@
 #include <Library/UefiBootServicesTableLib.h>
 #include <Guid/EventGroup.h>
 #include <Protocol/KlimtDiag.h>
+#include <KlimtQuiet.h>
 
 #define BAT_ADDR       0x55
 #define BAT_FIRST_S    3
@@ -237,6 +238,10 @@ OnTimer (
   EFI_STATUS      Status;
   KLIMT_I2C_DIAG  D;
 
+  if (KlimtQuietNow ()) {
+    return;
+  }
+
   if (mTicks == 0) {
     Log (C_CYAN, "BAT DRV V0.1 bq28z610@55 on i2c10 (read-only)");
     ZeroMem (&D, sizeof (D));                       // Prepare 提早返回時未填的欄位不印殘值
@@ -305,5 +310,6 @@ KlimtBatDxeEntry (
 {
   EFI_EVENT  Rtb;
 
+  KlimtQuietInit ();
   return gBS->CreateEventEx (EVT_NOTIFY_SIGNAL, TPL_CALLBACK, OnReadyToBoot, NULL, &gEfiEventReadyToBootGuid, &Rtb);
 }

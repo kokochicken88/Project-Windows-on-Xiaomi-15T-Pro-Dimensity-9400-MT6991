@@ -72,6 +72,7 @@
 #include <Protocol/UfsHostController.h>
 #include <Protocol/UfsHostControllerPlatform.h>
 #include <Protocol/KlimtDiag.h>
+#include <KlimtQuiet.h>
 
 // ---------------------------------------------------------------------------
 //  設定
@@ -1392,6 +1393,10 @@ OnSummaryTimer (
 {
   gBS->CloseEvent (Event);
   mSummaryEvent = NULL;
+  if (KlimtQuietNow ()) {
+    return;
+  }
+
   KlimtUfsSummary ();
 }
 
@@ -1476,6 +1481,7 @@ KlimtUfsDxeEntry (
   UINTN       WcDone;
   UINTN       WcTotal;
 
+  KlimtQuietInit ();
   AddWcCapability (&WcDone, &WcTotal);
 
   Status = gBS->InstallMultipleProtocolInterfaces (

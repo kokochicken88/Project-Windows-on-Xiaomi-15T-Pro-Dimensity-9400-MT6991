@@ -1,0 +1,45 @@
+## @file
+#  Copyright (c) 2026 Ko_KO_CHICKEN
+#  SPDX-License-Identifier: GPL-2.0-only
+#
+#  ApBridgeDxe v0.5 - gives secondary cores the PSCI context_id back when the firmware below UEFI loses it.
+#  Independent of the SoC and of the operating system version, see Include/Protocol/ApBridge.h.
+#
+#  Optional, per platform (<BuildOptions> of the component in the .dsc):
+#    -DAP_BRIDGE_BASE_HINT=0x...ULL   physical address to try first for the bridge's memory. It should be the same on
+#                                     every boot: for hibernation, and to find the record of the last run again.
+##
+[Defines]
+  INF_VERSION                    = 0x00010005
+  BASE_NAME                      = ApBridgeDxe
+  FILE_GUID                      = 5E1C0B8A-6D3F-4B77-9E52-A1F47C2D9036
+  MODULE_TYPE                    = DXE_DRIVER
+  VERSION_STRING                 = 0.5
+  ENTRY_POINT                    = ApBridgeDxeEntry
+
+[Sources.AARCH64]
+  ApBridge.S
+  ApBridgeDxe.c
+  ApBridgeLayout.h
+
+[Packages]
+  MdePkg/MdePkg.dec
+  KlimtPkg/KlimtPkg.dec
+
+[LibraryClasses]
+  UefiDriverEntryPoint
+  UefiBootServicesTableLib
+  BaseLib
+  BaseMemoryLib
+  CacheMaintenanceLib
+  DebugLib
+
+[Protocols]
+  gEfiGraphicsOutputProtocolGuid
+
+[Guids]
+  gEfiAcpi20TableGuid
+  gEfiEventExitBootServicesGuid
+
+[Depex]
+  gEfiCpuArchProtocolGuid

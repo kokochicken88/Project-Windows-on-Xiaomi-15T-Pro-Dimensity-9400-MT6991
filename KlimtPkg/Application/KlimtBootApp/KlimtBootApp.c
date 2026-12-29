@@ -1,4 +1,10 @@
 /* SPDX-License-Identifier: GPL-2.0-only */ /* Copyright (c) 2026 Ko_KO_CHICKEN */ /** @file
+  KlimtBootApp v0.8（2026-12-27）——多核心。CPU 頁加「CPU Cores」（全部／只用 X925）、X4 與 A720 的最高頻率、
+    「Test all cores now」（只測不開機，逐顆印啟動時間與實測 MHz）。開作業系統之前呼叫 ApBridgeDxe 的 Prepare()：逐顆實測，
+    通過的才在 MADT 啟用，結果同步到 DSDT 的 CPUn（旗標頁）與 SMBIOS 的啟用核心數；失敗就是單核照開。CPU 頁也顯示上一次
+    開 Windows 時副核心有沒有通過（重開機後記憶體還在才有）。setup.ini 多 cores、d0_max_mhz（A720）、d1_max_mhz（X4），
+    不認得的鍵存檔時原樣保留。其餘同 v0.7。
+
   KlimtBootApp v0.7（2026-12-08）——Boot Menu 加「Speaker / Microphone Test」頁（取代 KlimtAudProbeDxe 的音量＋觸發）：
     播放 \klimt.wav（給愛麗絲；沒有就 1 kHz）、1 kHz 測試音、錄 3 秒再播出、音量 0～10、停止。經 KLIMT_AUDIO_PROTOCOL rev 2
     （KlimtAudProbeDxe v0.13）。音訊引擎在開機約 6 秒（ReadyToBoot＋6 s）後才就緒，之前顯示 "not ready yet"。其餘同 v0.6。
@@ -42,9 +48,15 @@
 #include <Protocol/SimpleFileSystem.h>
 #include <Protocol/KlimtDiag.h>
 #include <Protocol/KlimtAudio.h>
+#include <Protocol/ApBridge.h>
+#include <IndustryStandard/SmBios.h>
+#include <KlimtFlagPage.h>
 #include "KlimtGopFont.h"
+#include "LoaderGuard.h"
+#define KLIMT_QUIET_SENDER
+#include <KlimtQuiet.h>
 
-#define APP_VERSION      "0.7"
+#define APP_VERSION      "0.9"
 
 #ifdef KLIMT_HOST_SIM             // Linux host simulation only (tests/), never in the firmware build
 UINT64  HostSimCnt (VOID);
@@ -58,7 +70,7 @@ VOID    HostSimSpin (UINT64 *N, UINT64 *X);
 #define POLL_US          500000
 #define USB_WAIT_S       12
 #define NOFILE_EXTRA     4
-#define RETRY_S          10
+#define RETRY_S          2
 #define MAX_TRIES        18
 
 #define C_RED     0x00FF4040
@@ -82,6 +94,28 @@ VOID    HostSimSpin (UINT64 *N, UINT64 *X);
 #define FDVFS_MAGIC_REG  0x0C2C2034UL
 #define FDVFS_MAGIC      0xABCD0001u
 #define FDVFS_CPU7_REQ   0x0C22041CUL         // 0x0C220400 + 7 * 4
+#define FDVFS_REQ_BASE   0x0C220400UL         // one request per core
+#define DOM_BASE(d)      (0x0C2C0F20UL + (d) * 0x120UL)   // cpufreq-hw domains: 0 = A720 cpu0-3, 1 = X4 cpu4-6, 2 = X925 cpu7
+#define DOM_ENABLE       0x84
+#ifndef CORE_MIN_MHZ
+#define CORE_MIN_MHZ     0                    // 0 = speed is only shown: with the MMU off a Cortex-X4 waits for memory at
+                                              // every instruction and measures 36 "MHz", whatever its clock does
+#endif
+#ifndef KLIMT_GICR_BASE
+#define KLIMT_GICR_BASE  0x0C440000ULL
+#endif
+//
+// Early stop screens of Windows are four numbers in the top left corner, right under the round corner of the glass.
+// Tell Windows that the screen starts this many lines further down. The marks of ApBridgeDxe stay visible above it.
+//
+#ifndef PICTURE_DOWN
+#define PICTURE_DOWN     0                    // 0 = off, 200 for looking at a stop screen
+#endif
+#ifndef CORE_MARKS
+#define CORE_MARKS       AP_BRIDGE_FLAG_MARKS // green squares while the system starts its cores; 0 = none
+#endif
+#define A720_DEFAULT_MHZ 2000                 // all clusters at their maximum share one power budget: the X925 loses
+#define X4_DEFAULT_MHZ   2600
 #define D2_BASE          0x0C2C1160UL         // cpufreq-hw domain 2 (X925): LUT +0x00, ENABLE +0x84, HW_STATE +0x8C
 #define D2_LUT_N         30
 #define FDVFS_UNIT_KHZ   26000
@@ -115,6 +149,8 @@ typedef struct {
   UINT32  DefaultBoot;    // 0 = USB stick if present else Windows, 1 = always Windows (UFS)
   UINT32  CpuMode;        // 0 = fixed, 1 = Windows governor (KlimtCpuFreq)
   UINT32  CpuMaxMhz;      // a D2 LUT value
+  UINT32  Cores;          // 0 = all cores that pass the test, 1 = X925 only
+  UINT32  ClusterMhz[2];  // [0] A720, [1] X4: values of their LUTs
 } KLIMT_SETUP;
 
 typedef struct {          // volatile UEFI variable for Windows (KlimtCpuFreq v0.2)
@@ -139,6 +175,13 @@ STATIC BOOLEAN                       mSetLoaded;
 STATIC CHAR8                         mSetNote[48];
 STATIC UINT32                        mLut[D2_LUT_N];
 STATIC UINTN                         mLutN;
+STATIC UINT32                        mClLut[2][D2_LUT_N];  // [0] A720, [1] X4
+STATIC UINTN                         mClLutN[2];
+STATIC CHAR8                         mKeep[512];      // lines of setup.ini that this version does not know
+STATIC AP_BRIDGE_PROTOCOL            *mBridge = NULL;
+STATIC CONST EFI_GUID                mBridgeGuid   = AP_BRIDGE_PROTOCOL_GUID;
+STATIC CONST EFI_GUID                mFlagPageGuid = KLIMT_FLAG_PAGE_GUID;
+STATIC CONST EFI_GUID                mSmbios3Guid  = { 0xf2fd1544, 0x9794, 0x4a2c, { 0x99, 0x2e, 0xe5, 0xbb, 0xcf, 0x20, 0xe3, 0x94 } };
 STATIC UINT32                        mOcValue;        // 0 = off; else FDVFS units (session only)
 STATIC UINT32                        mLastWritten;    // FDVFS value last written by us
 STATIC UINT32                        mMeasured;       // MHz
@@ -557,6 +600,25 @@ ClearPage (
 }
 
 // =================================================================== settings
+/** The LUT value of the A720 (0) or X4 (1) cluster that is closest to Mhz from below. **/
+STATIC
+UINT32
+ClusterLutValue (
+  IN UINTN   Cluster,
+  IN UINT32  Mhz
+  )
+{
+  UINTN  i;
+
+  for (i = 0; i < mClLutN[Cluster]; i++) {
+    if (mClLut[Cluster][i] <= Mhz) {
+      return mClLut[Cluster][i];
+    }
+  }
+
+  return mClLut[Cluster][mClLutN[Cluster] - 1];
+}
+
 STATIC
 VOID
 SetDefaults (
@@ -569,6 +631,9 @@ SetDefaults (
   mSet.DefaultBoot = 0;
   mSet.CpuMode     = 1;
   mSet.CpuMaxMhz   = (mLutN > 0) ? mLut[0] : 3730;
+  mSet.Cores       = 0;
+  mSet.ClusterMhz[0] = ClusterLutValue (0, A720_DEFAULT_MHZ);
+  mSet.ClusterMhz[1] = ClusterLutValue (1, X4_DEFAULT_MHZ);
 }
 
 STATIC
@@ -595,11 +660,16 @@ ReadLut (
   )
 {
   UINTN   i;
+  UINTN   d;
   UINT32  V;
 
   STATIC CONST UINT32  Builtin[D2_LUT_N] = {
     3730, 3600, 3500, 3400, 3300, 3200, 3100, 3000, 2900, 2800, 2700, 2600, 2500, 2400, 2300,
     2200, 2100, 2000, 1900, 1800, 1700, 1600, 1500, 1400, 1300, 1200, 1100, 1000, 900, 798
+  };
+  STATIC CONST UINT32  BuiltinCl[2][8] = {
+    { 2400, 2200, 2000, 1800, 1600, 1400, 1200, 1000 },
+    { 3300, 3000, 2800, 2600, 2400, 2000, 1600, 1200 }
   };
 
   mLutN = 0;
@@ -615,6 +685,23 @@ ReadLut (
   if (mLutN < 8) {
     CopyMem (mLut, Builtin, sizeof (Builtin));
     mLutN = D2_LUT_N;
+  }
+
+  for (d = 0; d < 2; d++) {
+    mClLutN[d] = 0;
+    for (i = 0; i < D2_LUT_N; i++) {
+      V = MmioRead32 (DOM_BASE (d) + i * 4) & 0xFFF;
+      if ((V < 300) || (V > 4000) || ((mClLutN[d] > 0) && (V >= mClLut[d][mClLutN[d] - 1]))) {
+        break;
+      }
+
+      mClLut[d][mClLutN[d]++] = V;
+    }
+
+    if (mClLutN[d] < 4) {
+      CopyMem (mClLut[d], BuiltinCl[d], sizeof (BuiltinCl[d]));
+      mClLutN[d] = 8;
+    }
   }
 }
 
@@ -804,7 +891,33 @@ ApplyKey (
     if (LutHas (V)) {
       mSet.CpuMaxMhz = V;
     }
+  } else if (AsciiStrCmp (K, "cores") == 0) {
+    mSet.Cores = ((V == 1) || (V == 4)) ? V : 0;
+  } else if (AsciiStrCmp (K, "d0_max_mhz") == 0) {
+    mSet.ClusterMhz[0] = ClusterLutValue (0, V);
+  } else if (AsciiStrCmp (K, "d1_max_mhz") == 0) {
+    mSet.ClusterMhz[1] = ClusterLutValue (1, V);
   }
+}
+
+STATIC
+BOOLEAN
+KnownKey (
+  IN CONST CHAR8  *K
+  )
+{
+  STATIC CONST CHAR8  *Keys[] = {
+    "debug", "menu_timeout", "boot_wait", "default_boot", "cpu_mode", "cpu_max_mhz", "cores", "d0_max_mhz", "d1_max_mhz"
+  };
+  UINTN  i;
+
+  for (i = 0; i < ARRAY_SIZE (Keys); i++) {
+    if (AsciiStrCmp (K, Keys[i]) == 0) {
+      return TRUE;
+    }
+  }
+
+  return FALSE;
 }
 
 STATIC
@@ -822,6 +935,7 @@ LoadSettings (
   CHAR8              *Eq;
 
   SetDefaults ();
+  mKeep[0]   = '\0';
   mSetLoaded = FALSE;
   Root       = OpenEspRoot ();
   if (Root == NULL) {
@@ -850,7 +964,14 @@ LoadSettings (
 
         if ((*Eq == '=') && (*Line != '#')) {
           *Eq = '\0';
-          ApplyKey (Line, ParseU32 (Eq + 1));
+          if (KnownKey (Line)) {
+            ApplyKey (Line, ParseU32 (Eq + 1));
+          } else if (AsciiStrLen (mKeep) + AsciiStrLen (Line) + AsciiStrLen (Eq + 1) + 4 < sizeof (mKeep)) {
+            AsciiStrCatS (mKeep, sizeof (mKeep), Line);
+            AsciiStrCatS (mKeep, sizeof (mKeep), "=");
+            AsciiStrCatS (mKeep, sizeof (mKeep), Eq + 1);
+            AsciiStrCatS (mKeep, sizeof (mKeep), "\r\n");
+          }
         }
 
         Line = &Buf[i + 1];
@@ -881,7 +1002,7 @@ SaveSettings (
   EFI_FILE_PROTOCOL  *Dir;
   EFI_FILE_PROTOCOL  *F;
   EFI_STATUS         Status;
-  CHAR8              Buf[512];
+  CHAR8              Buf[1024];
   UINTN              Size;
 
   Root = OpenEspRoot ();
@@ -908,8 +1029,10 @@ SaveSettings (
 
   Size = AsciiSPrint (Buf, sizeof (Buf),
            "# pIMP Boot Menu settings (KlimtBootApp v" APP_VERSION "). Overclock is never saved.\r\n"
-           "debug=%u\r\nmenu_timeout=%u\r\nboot_wait=%u\r\ndefault_boot=%u\r\ncpu_mode=%u\r\ncpu_max_mhz=%u\r\n",
-           mSet.Debug, mSet.MenuTimeout, mSet.BootWait, mSet.DefaultBoot, mSet.CpuMode, mSet.CpuMaxMhz);
+           "debug=%u\r\nmenu_timeout=%u\r\nboot_wait=%u\r\ndefault_boot=%u\r\ncpu_mode=%u\r\ncpu_max_mhz=%u\r\n"
+           "cores=%u\r\nd0_max_mhz=%u\r\nd1_max_mhz=%u\r\n%a",
+           mSet.Debug, mSet.MenuTimeout, mSet.BootWait, mSet.DefaultBoot, mSet.CpuMode, mSet.CpuMaxMhz, mSet.Cores,
+           mSet.ClusterMhz[0], mSet.ClusterMhz[1], mKeep);
   Status = F->Write (F, &Size, Buf);
   if (!EFI_ERROR (Status)) {
     Status = F->Flush (F);
@@ -965,6 +1088,303 @@ SessionFdvfs (
   )
 {
   return (mOcValue != 0) ? mOcValue : MhzToFdvfs (mSet.CpuMaxMhz);
+}
+
+// =================================================================== cores
+STATIC CHAR8   mCoreLine[COLS + 2] = "not tested yet";
+STATIC UINT32  mCoreColor          = P_FG;
+
+STATIC
+CONST AP_BRIDGE_REPORT *
+CoreReport (
+  VOID
+  )
+{
+  if ((mBridge == NULL) && EFI_ERROR (gBS->LocateProtocol ((EFI_GUID *)&mBridgeGuid, NULL, (VOID **)&mBridge))) {
+    mBridge = NULL;
+    return NULL;
+  }
+
+  return mBridge->GetReport (mBridge);
+}
+
+STATIC
+CONST CHAR8 *
+CoreName (
+  IN UINT64  Mpidr
+  )
+{
+  UINT32  Cpu;
+
+  Cpu = (UINT32)(Mpidr >> 8) & 0xFF;
+  return (Cpu <= 3) ? "A720" : ((Cpu <= 6) ? "X4  " : "X925");
+}
+
+STATIC
+CONST CHAR8 *
+CoreStatus (
+  IN AP_CORE_STATUS  Status
+  )
+{
+  STATIC CONST CHAR8  *Names[] = {
+    "running UEFI", "ok", "not used", "in use", "does not start", "does not stop", "too slow", "no context"
+  };
+
+  return ((UINTN)Status < ARRAY_SIZE (Names)) ? Names[Status] : "?";
+}
+
+/** Clock requests for the A720 and X4 clusters. The vendor driver enables a domain first, then one request per core. **/
+STATIC
+VOID
+ClusterRequest (
+  VOID
+  )
+{
+  UINTN  Cpu;
+  UINTN  d;
+
+  if (!FdvfsOk ()) {
+    return;
+  }
+
+  for (d = 0; d < 2; d++) {
+    MmioWrite32 (DOM_BASE (d) + DOM_ENABLE, MmioRead32 (DOM_BASE (d) + DOM_ENABLE) | 1);
+  }
+
+  for (Cpu = 0; Cpu <= 6; Cpu++) {
+    MmioWrite32 (FDVFS_REQ_BASE + 4 * Cpu, MhzToFdvfs (mSet.ClusterMhz[(Cpu <= 3) ? 0 : 1]));
+  }
+
+  gBS->Stall (20000);
+}
+
+/** SMBIOS type 4: number of enabled cores and threads (the table has no checksum over its contents). **/
+STATIC
+VOID
+SmbiosCores (
+  IN UINT8  Enabled
+  )
+{
+  SMBIOS_TABLE_3_0_ENTRY_POINT  *Ep;
+  SMBIOS_TABLE_TYPE4            *T4;
+  UINT8                         *p;
+  UINT8                         *End;
+  UINTN                         i;
+
+  Ep = NULL;
+  for (i = 0; i < gST->NumberOfTableEntries; i++) {
+    if (CompareGuid (&gST->ConfigurationTable[i].VendorGuid, &mSmbios3Guid)) {
+      Ep = gST->ConfigurationTable[i].VendorTable;
+    }
+  }
+
+  if ((Ep == NULL) || (CompareMem (Ep->AnchorString, "_SM3_", 5) != 0)) {
+    return;
+  }
+
+  p   = (UINT8 *)(UINTN)Ep->TableAddress;
+  End = p + Ep->TableMaximumSize;
+  while ((p + 4 <= End) && (p[1] >= 4) && (p[0] != 127)) {
+    if ((p[0] == 4) && (p[1] >= OFFSET_OF (SMBIOS_TABLE_TYPE4, ThreadCount2) + 2)) {
+      T4                   = (SMBIOS_TABLE_TYPE4 *)p;
+      T4->EnabledCoreCount = Enabled;
+      WriteUnaligned16 (&T4->EnabledCoreCount2, Enabled);
+      if (p[1] >= OFFSET_OF (SMBIOS_TABLE_TYPE4, ThreadEnabled) + 2) {
+        WriteUnaligned16 (&T4->ThreadEnabled, Enabled);
+      }
+    }
+
+    for (p += p[1]; (p + 2 <= End) && ((p[0] != 0) || (p[1] != 0)); p++) {
+    }
+
+    p += 2;
+  }
+}
+
+STATIC
+CONST CHAR8 *
+CoresText (
+  VOID
+  )
+{
+  return (mSet.Cores == 0) ? "All 8" : (mSet.Cores == 4) ? "First 4" : "1 core";
+}
+
+STATIC
+UINT64
+BootMpidr (
+  VOID
+  )
+{
+  UINT64  V;
+
+  __asm__ volatile ("mrs %0, mpidr_el1" : "=r" (V));
+  return V;
+}
+
+/** Event counters of the performance monitors of this core. **/
+STATIC
+UINT32
+BootPmuCounters (
+  VOID
+  )
+{
+  UINT64  V;
+
+  __asm__ volatile ("mrs %0, pmcr_el0" : "=r" (V));
+  return (UINT32)(V >> 11) & 0x1F;
+}
+
+/** See PICTURE_DOWN. **/
+STATIC
+VOID
+LowerPicture (
+  IN BOOLEAN  Down
+  )
+{
+  STATIC BOOLEAN                        IsDown;
+  EFI_GRAPHICS_OUTPUT_PROTOCOL_MODE     *Mode;
+  UINTN                                 Bytes;
+
+  if ((PICTURE_DOWN == 0) || (Down == IsDown) || (mGop == NULL) || (mGop->Mode == NULL) || (mGop->Mode->Info == NULL) ||
+      (mGop->Mode->FrameBufferBase == 0) || (mGop->Mode->Info->VerticalResolution <= 2 * PICTURE_DOWN))
+  {
+    return;
+  }
+
+  Mode   = mGop->Mode;
+  Bytes  = (UINTN)PICTURE_DOWN * Mode->Info->PixelsPerScanLine * 4;
+  IsDown = Down;
+  if (Down) {
+    Mode->FrameBufferBase          += Bytes;
+    Mode->FrameBufferSize          -= Bytes;
+    Mode->Info->VerticalResolution -= PICTURE_DOWN;
+  } else {
+    Mode->FrameBufferBase          -= Bytes;
+    Mode->FrameBufferSize          += Bytes;
+    Mode->Info->VerticalResolution += PICTURE_DOWN;
+  }
+
+  Log (C_WHITE, "BOOT picture at %lx, %u lines", Mode->FrameBufferBase, Mode->Info->VerticalResolution);
+}
+
+/**
+  Test the cores and make them ready for the operating system: MADT (ApBridgeDxe), DSDT (flag page), SMBIOS.
+  Whatever goes wrong here ends in the boot core alone, as before v0.8.
+**/
+STATIC
+VOID
+PrepareCores (
+  VOID
+  )
+{
+  CONST AP_BRIDGE_REPORT  *R;
+  CONST AP_CORE_REPORT    *C;
+  EFI_STATUS              Status;
+  UINT32                  Mask;
+  UINTN                   i;
+
+  R = CoreReport ();
+  if (R == NULL) {
+    AsciiStrCpyS (mCoreLine, sizeof (mCoreLine), "1 core (no ApBridgeDxe in this image)");
+    mCoreColor = P_WARN;
+    Log (C_YELLOW, "CORES %a", mCoreLine);
+    return;
+  }
+
+  if (R->Last.Valid && !R->Last.LeftUefi) {
+    Log (C_WHITE, "CORES last time: cores tested, no system took over");
+  }
+
+  if (R->Last.Valid && R->Last.LeftUefi) {          // log lines: 76 characters at most
+    CHAR8  Times[COLS + 2];
+    UINTN  Len;
+
+    Log ((R->Last.Passed == R->Last.Expected) ? C_GREEN : C_YELLOW,
+         "CORES last start: %u of %u through, asked %x came %x, state %u way %u ebs %u", R->Last.Passed, R->Last.Expected,
+         R->Last.Asked, R->Last.Came, R->Last.State, R->Last.How, R->Last.LeftUefi);
+    Len = 0;
+    for (i = 0; i < AP_BRIDGE_CORES; i++) {
+      if ((R->Last.Came & (1U << i)) != 0) {
+        Len += AsciiSPrint (Times + Len, sizeof (Times) - Len, " %u:%u", (UINT32)i, R->Last.CameUs[i]);
+        if (Len > 36) {
+          Log (C_WHITE, "CORES last through at us:%a", Times);
+          Len = 0;
+        }
+      }
+    }
+
+    if (Len != 0) {
+      Log (C_WHITE, "CORES last through at us:%a", Times);
+    }
+
+    Log (C_WHITE, "CORES last start: seen %u ms, set %u ns, first +%u ns, last %u ms", R->Last.SeenMs, R->Last.PatchNs,
+         R->Last.FirstNs, R->Last.LastMs);
+    Log (C_WHITE, "CORES last entry %lx: %08x %08x %08x %08x", R->Last.Entry, R->Last.Insn[0], R->Last.Insn[1], R->Last.Insn[2],
+         R->Last.Insn[3]);
+  }
+
+  if (mSet.Cores != 1) {
+    ClusterRequest ();
+  }
+
+  Status = mBridge->Prepare (mBridge, mSet.Cores, CORE_MIN_MHZ,
+                             (mSet.Debug ? CORE_MARKS : 0) | AP_BRIDGE_FLAG_NO_FALLBACK);
+  Mask   = 1;
+  for (i = 0; i < R->Cores; i++) {
+    C = &R->Core[i];
+    if ((C->Status == ApCoreGood) && (C->Uid < 32)) {
+      Mask |= 1U << C->Uid;
+    }
+
+    if (C->Status == ApCoreBoot) {
+      Log (C_GREEN, "CORES cpu%u %a uid%u runs UEFI", (UINT32)(C->Mpidr >> 8) & 0xFF, CoreName (C->Mpidr), C->Uid);
+      continue;
+    }
+
+    Log ((C->Status <= ApCoreLeftOut) ? C_GREEN : C_YELLOW,
+         "CORES cpu%u %a uid%u %a, on %u off %u us, %u MHz, pmu %u, x0 %a, psci %d", (UINT32)(C->Mpidr >> 8) & 0xFF, CoreName (C->Mpidr),
+         C->Uid, CoreStatus (C->Status), C->StartUs, C->OffUs, C->Mhz, C->PmuCounters, C->KeepsContext ? "kept" : "lost", C->Psci);
+    if (C->Stage != 0) {
+      Log (C_YELLOW, "CORES   stage %c start %u arrived %u, CPU_OFF x%u ret %d, aff %d", C->Stage, C->Starts, C->Arrived,
+           C->OffTries, C->OffError, C->Affinity);
+      if (C->Status == ApCoreNotOffAgain) {
+        UINTN  Rd = KLIMT_GICR_BASE + ((UINTN)(C->Mpidr >> 8) & 0xFF) * 0x20000;
+
+        Log (C_YELLOW, "CORES   GICR wake %x pend %08x act %08x en %08x", MmioRead32 (Rd + 0x14), MmioRead32 (Rd + 0x10200),
+             MmioRead32 (Rd + 0x10300), MmioRead32 (Rd + 0x10100));
+      }
+    }
+  }
+
+  if (EFI_ERROR (Status) || (R->Mode == ApModeOff)) {
+    Mask = 1;
+  }
+
+  for (i = 0; i < gST->NumberOfTableEntries; i++) {
+    if (CompareGuid (&gST->ConfigurationTable[i].VendorGuid, &mFlagPageGuid)) {
+      *(volatile UINT32 *)((UINT8 *)gST->ConfigurationTable[i].VendorTable + KLIMT_FLAG_CPUS) = Mask;
+    }
+  }
+
+  SmbiosCores ((UINT8)(EFI_ERROR (Status) ? 1 : R->ForOs));
+  if (!EFI_ERROR (Status) && (R->Mode == ApModeBridge)) {
+    AsciiSPrint (mCoreLine, sizeof (mCoreLine), "%u of %u cores ready (cpu%u watches)", R->ForOs, R->Cores,
+                 (UINT32)(R->Core[R->Watcher].Mpidr >> 8) & 0xFF);
+  } else {
+    AsciiSPrint (mCoreLine, sizeof (mCoreLine), "%u core(s): %a", R->ForOs, (R->Why != NULL) ? R->Why : R->Text);
+  }
+
+  mCoreColor = (!EFI_ERROR (Status) && ((R->ForOs == R->Cores) || (mSet.Cores != 0))) ? P_OK : P_WARN;
+  Log ((mCoreColor == P_OK) ? C_GREEN : C_YELLOW, "CORES %a", mCoreLine);
+  Log (C_CYAN, "CORES %r, mode %u: %a", Status, (UINT32)R->Mode, R->Text);
+  if (R->Why != NULL) {
+    Log (C_YELLOW, "CORES why one core: %a", R->Why);
+  }
+
+  Log (C_CYAN, "CORES seen %u set %u ns, first +%u us, free %u us, fb %u, %u ms", R->SpottedNs, R->PatchNs,
+       R->FirstNs / 1000, R->FreeUs, R->Fallback, R->TestMs);
+  Log (C_CYAN, "CORES block %lx, RAM %lx-%lx", R->Block, R->RamLo, R->RamHi);
 }
 
 // =================================================================== pages
@@ -1109,9 +1529,13 @@ BuildItems (
       Item ("Power Off");
       break;
     case PgCpu:
-      Item ("CPU Frequency Mode    [%a]", (mSet.CpuMode == 0) ? "Fixed" : "Windows governor");
+      Item ("CPU Cores             [%a]", CoresText ());
+      Item ("X925 Frequency Mode   [%a]", (mSet.CpuMode == 0) ? "Fixed" : "Windows governor");
       Item ("X925 Maximum          [%u MHz]", mSet.CpuMaxMhz);
-      Item ("Apply now and measure");
+      Item ("X4 Clock (cpu4-6)     [%u MHz]", mSet.ClusterMhz[1]);
+      Item ("A720 Clock (cpu0-3)   [%u MHz]", mSet.ClusterMhz[0]);
+      Item ("Apply X925 clock now and measure");
+      Item ("Test all cores now (does not boot)");
       Item ("< Back");
       break;
     case PgOc:
@@ -1170,7 +1594,9 @@ DrawInfo (
 
   switch (Pg) {
     case PgMain:
-      TextF (1, Row++, P_FG, P_BG, "CPU      Cortex-X925 (cpu7), 1 core");
+      TextF (1, Row++, P_FG, P_BG, "CPU      starts on cpu%u (%a), cores: %a", (UINT32)(BootMpidr () >> 8) & 0xFF,
+             CoreName (BootMpidr ()), CoresText ());
+      TextF (1, Row++, mCoreColor, P_BG, "Cores    %a", mCoreLine);
       TextF (1, Row++, P_FG, P_BG, "Clock    %u MHz measured, request %u (%u MHz)", mMeasured, mLastWritten, mLastWritten * 26);
       TextF (1, Row++, P_FG, P_BG, "Memory   12 GB LPDDR5X");
       TextF (1, Row++, P_FG, P_BG, "Settings %a", mSetNote);
@@ -1181,6 +1607,56 @@ DrawInfo (
       TextF (1, Row++, P_FG, P_BG, "Windows governor: KlimtCpuFreq scales 798..max.");
       TextF (1, Row++, P_FG, P_BG, "FDVFS %a  request %u  measured %u MHz", FdvfsOk () ? "OK" : "MISSING", mLastWritten,
              mMeasured);
+      {
+        CONST AP_BRIDGE_REPORT  *R;
+        CONST AP_CORE_REPORT    *C;
+        UINTN                   i;
+
+        R = CoreReport ();
+        Row++;
+        TextF (1, Row++, mCoreColor, P_BG, "Cores: %a", mCoreLine);
+        for (i = 0; (R != NULL) && (i < R->Cores) && (i < 8); i++) {
+          C = &R->Core[i];
+          if (C->Status == ApCoreBoot) {
+            TextF (1, Row++, P_FG, P_BG, "cpu%u %a  runs this menu", (UINT32)(C->Mpidr >> 8) & 0xFF, CoreName (C->Mpidr));
+          } else {
+            TextF (1, Row++, (C->Status <= ApCoreLeftOut) ? P_FG : P_WARN, P_BG, "cpu%u %a  %4u MHz %u/%u us p%u %a",
+                   (UINT32)(C->Mpidr >> 8) & 0xFF, CoreName (C->Mpidr), C->Mhz, C->StartUs,
+                   (C->OffUs == MAX_UINT32) ? 0 : C->OffUs, C->PmuCounters, CoreStatus (C->Status));
+            if (C->Stage != 0) {
+              TextF (1, Row++, P_WARN, P_BG, "   %c start %u here %u off x%u ret %d aff %d", C->Stage, C->Starts, C->Arrived,
+                     C->OffTries, C->OffError, C->Affinity);
+            }
+          }
+        }
+
+        TextF (1, Row++, P_FG, P_BG, "(MHz: not the clock. us: on/off. boot core p%u)", BootPmuCounters ());
+        if ((R != NULL) && (R->Mode == ApModeBridge) && (R->ForOs != R->Cores) && (R->Text != NULL)) {
+          TextF (1, Row++, P_WARN, P_BG, "Why: %a", R->Text);
+        }
+
+        if ((R != NULL) && (R->Why != NULL)) {
+          TextF (1, Row++, P_WARN, P_BG, "Why: %a", R->Why);
+        }
+
+        if ((R != NULL) && (R->SpottedNs != 0)) {
+          TextF (1, Row++, P_FG, P_BG, "seen %u set %u ns, margin %u us, off %u us", R->SpottedNs, R->PatchNs, R->FirstNs / 1000,
+                 R->FreeUs);
+          TextF (1, Row++, P_FG, P_BG, "fallback %a, test took %u ms", R->Fallback ? "on" : "off", R->TestMs);
+        }
+
+        if ((R != NULL) && R->Last.Valid && !R->Last.LeftUefi) {
+          TextF (1, Row++, P_FG, P_BG, "Last time: cores tested, no system took over");
+        } else if ((R != NULL) && R->Last.Valid) {
+          TextF (1, Row++, (R->Last.Passed == R->Last.Expected) ? P_OK : P_WARN, P_BG,
+                 "Last system start: %u of %u cores came through", R->Last.Passed, R->Last.Expected);
+          TextF (1, Row++, P_FG, P_BG, "  asked %x came %x, state %u way %u ebs %u", R->Last.Asked, R->Last.Came, R->Last.State,
+                 R->Last.How, R->Last.LeftUefi);
+          TextF (1, Row++, P_FG, P_BG, "  seen %u ms, set %u ns, first +%u us", R->Last.SeenMs, R->Last.PatchNs,
+                 R->Last.FirstNs / 1000);
+          TextF (1, Row++, P_FG, P_BG, "  %lx %08x %08x %08x", R->Last.Entry, R->Last.Insn[0], R->Last.Insn[1], R->Last.Insn[2]);
+        }
+      }
       break;
     case PgOc:
       TextF (1, Row++, P_WARN, P_BG, "Above the 3730 MHz table top. Only the frequency");
@@ -1311,6 +1787,18 @@ Activate (
 
     case PgCpu:
       if (*Sel == 0) {
+        AsciiStrCpyS (It[0], 24, "All 8");
+        AsciiStrCpyS (It[1], 24, "1 core");
+        AsciiStrCpyS (It[2], 24, "First 4");
+        r = Pick ("CPU Cores", It, 3, (mSet.Cores == 4) ? 2 : mSet.Cores);
+        if (r >= 0) {
+          M = (r == 2) ? 4 : (UINT32)r;
+          if (M != mSet.Cores) {
+            mSet.Cores = M;
+            mDirtySet  = TRUE;
+          }
+        }
+      } else if (*Sel == 1) {
         AsciiStrCpyS (It[0], 24, "Fixed");
         AsciiStrCpyS (It[1], 24, "Windows governor");
         r = Pick ("CPU Frequency Mode", It, 2, mSet.CpuMode);
@@ -1318,7 +1806,7 @@ Activate (
           mSet.CpuMode = (UINT32)r;
           mDirtySet    = TRUE;
         }
-      } else if (*Sel == 1) {
+      } else if (*Sel == 2) {
         Cur = 0;
         for (i = 0; i < mLutN && i < 32; i++) {
           AsciiSPrint (It[i], 24, "%u MHz", mLut[i]);
@@ -1332,10 +1820,33 @@ Activate (
           mSet.CpuMaxMhz = mLut[r];
           mDirtySet      = TRUE;
         }
-      } else if (*Sel == 2) {
+      } else if ((*Sel == 3) || (*Sel == 4)) {
+        UINTN  Cl;
+
+        Cl  = (*Sel == 3) ? 1 : 0;
+        Cur = 0;
+        for (i = 0; (i < mClLutN[Cl]) && (i < 32); i++) {
+          AsciiSPrint (It[i], 24, "%u MHz", mClLut[Cl][i]);
+          if (mClLut[Cl][i] == mSet.ClusterMhz[Cl]) {
+            Cur = i;
+          }
+        }
+
+        r = Pick ((Cl == 1) ? "X4 Clock" : "A720 Clock", It, i, Cur);
+        if ((r >= 0) && (mClLut[Cl][r] != mSet.ClusterMhz[Cl])) {
+          mSet.ClusterMhz[Cl] = mClLut[Cl][r];
+          mDirtySet           = TRUE;
+        }
+      } else if (*Sel == 5) {
         mOcValue = 0;
         M        = CpuRequest (MhzToFdvfs (mSet.CpuMaxMhz));
         SetStatus (FdvfsOk () ? P_OK : P_WARN, " %u MHz requested -> %u MHz measured", mSet.CpuMaxMhz, M);
+      } else if (*Sel == 6) {
+        M          = mSet.Cores;
+        mSet.Cores = 0;
+        PrepareCores ();
+        mSet.Cores = M;
+        SetStatus (mCoreColor, " %a", mCoreLine);
       } else {
         *Pg = PgMain; *Sel = 3;
       }
@@ -1610,6 +2121,32 @@ LogEnv (
 }
 
 STATIC
+VOID
+EFIAPI
+OnNothing (
+  IN EFI_EVENT  Event,
+  IN VOID       *Context
+  )
+{
+}
+
+/** The drivers stop (and later resume) their background work, see KlimtQuiet.h. **/
+STATIC
+VOID
+SwitchBackgroundWork (
+  VOID
+  )
+{
+  STATIC EFI_GUID  Guid = KLIMT_QUIET_EVENT_GUID;
+  EFI_EVENT        Event;
+
+  if (!EFI_ERROR (gBS->CreateEventEx (EVT_NOTIFY_SIGNAL, TPL_CALLBACK, OnNothing, NULL, &Guid, &Event))) {
+    gBS->SignalEvent (Event);
+    gBS->CloseEvent (Event);
+  }
+}
+
+STATIC
 EFI_STATUS
 StartFile (
   IN EFI_HANDLE    Dev,
@@ -1619,6 +2156,7 @@ StartFile (
   EFI_STATUS                Status;
   EFI_DEVICE_PATH_PROTOCOL  *Path;
   EFI_HANDLE                Img;
+  LOADER_GUARD_STATS        Stats;
 
   Path = FileDevicePath (Dev, Name);
   if (Path == NULL) {
@@ -1632,7 +2170,14 @@ StartFile (
     return Status;
   }
 
-  return gBS->StartImage (Img, NULL, NULL);
+  SwitchBackgroundWork ();
+  LoaderGuardOn (mGop, (BOOLEAN)(mSet.Debug != 0));
+  Status = gBS->StartImage (Img, NULL, NULL);
+  LoaderGuardOff (&Stats);
+  SwitchBackgroundWork ();
+  Log (C_WHITE, "BOOT loader: %u calls, %u kept, %u handed over, %u pages errors", Stats.Calls, Stats.Held, Stats.Taken,
+       Stats.Errors);
+  return Status;
 }
 
 STATIC
@@ -1688,6 +2233,21 @@ ShowBootScreen (
   Present ();
 }
 
+/** One line about the cores under the start message, also without debug mode. **/
+STATIC
+VOID
+ShowCoreLine (
+  VOID
+  )
+{
+  if (mSet.Debug) {
+    return;
+  }
+
+  Text (1, 20, mCoreColor, 0, mCoreLine);
+  Present ();
+}
+
 STATIC
 VOID
 PublishForWindows (
@@ -1715,6 +2275,7 @@ DoBoot (
   IN ACTION  A
   )
 {
+  EFI_STATUS  BootStatus;
   EFI_HANDLE  Dev;
   UINTN       Fs;
   UINTN       UsbFs;
@@ -1748,6 +2309,7 @@ DoBoot (
         EFI_HANDLE                         Img;
         EFI_STATUS                         St;
 
+        PrepareCores ();                             // a boot loader can be started from the shell
         St = gBS->HandleProtocol (mImage, &gEfiLoadedImageProtocolGuid, (VOID **)&Li);
         if (!EFI_ERROR (St)) {
           ZeroMem (&Node, sizeof (Node));
@@ -1773,6 +2335,8 @@ DoBoot (
       Dev = FindUsbBootFile (&Fs, &UsbFs);
       if (Dev != NULL) {
         ShowBootScreen ("Starting USB boot (BOOTAA64.EFI)...");
+        PrepareCores ();
+        ShowCoreLine ();
         Log (C_GREEN, "BOOT USB stick at %us -> starting", SecondsSinceStart ());
         return StartFile (Dev, BOOT_FILE);
       }
@@ -1788,8 +2352,13 @@ DoBoot (
     gBS->Stall (POLL_US);
   }
 
+  PrepareCores ();
+  ShowCoreLine ();
   Log (C_CYAN, "BOOT Windows from UFS at %us (boot wait %us)", SecondsSinceStart (), mSet.BootWait);
-  return BootUfsWindows ();
+  LowerPicture (TRUE);
+  BootStatus = BootUfsWindows ();
+  LowerPicture (FALSE);
+  return BootStatus;
 }
 
 // =================================================================== entry

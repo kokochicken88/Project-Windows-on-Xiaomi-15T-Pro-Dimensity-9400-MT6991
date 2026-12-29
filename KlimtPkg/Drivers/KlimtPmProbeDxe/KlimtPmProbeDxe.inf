@@ -9,7 +9,7 @@
   BASE_NAME                      = KlimtPmProbeDxe
   FILE_GUID                      = 4C9B2E71-6A3D-4F58-B1C0-7E2D95A84F13
   MODULE_TYPE                    = DXE_DRIVER
-  VERSION_STRING                 = 0.8
+  VERSION_STRING                 = 0.9
   ENTRY_POINT                    = KlimtPmProbeDxeEntry
 
 [Sources]

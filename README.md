@@ -31,7 +31,8 @@ The Wi-Fi driver is in the [MS-PL repository](https://github.com/kokochicken88/P
 |---|---|
 | PrePi, KlimtMemInfoLib, KlimtSerialPortLib | Entry as an arm64 kernel image, memory map, UART0 |
 | KlimtGopDxe | Graphics output on the 1280x2772 command mode panel; frames are pushed by the display GCE, with cpu3 as fallback |
-| KlimtCpuSwitchDxe | Moves UEFI, and so Windows, from the Cortex-A720 boot core to the Cortex-X925 |
+| [ApBridgeDxe](KlimtPkg/Drivers/ApBridgeDxe/README.md) | Gives Windows all 8 cores. Not specific to this phone |
+| KlimtCpuSwitchDxe | Moves UEFI, and so Windows, from the Cortex-A720 boot core to the Cortex-X925. Only in the image when it is built with `BOOT_CPU0=0` |
 | KlimtAcpiDxe, KlimtSmbiosDxe | ACPI and SMBIOS tables, X925 clock request |
 | KlimtHighMemDxe | Adds the rest of the 12 GB RAM |
 | KlimtUfsDxe | UFS 4 host bring-up and hand-over to Windows |
@@ -45,7 +46,7 @@ The Wi-Fi driver is in the [MS-PL repository](https://github.com/kokochicken88/P
 | KlimtVcpDxe | Starts the cores of the video decoder for the GPU driver. Only in the image when it is built with `VIDEO=1` |
 | KlimtMdProbeDxe, KlimtPmProbeDxe | Modem and CPU power experiments |
 
-Windows sees a single CPU core (the Cortex-X925) in this version.
+Windows sees all 8 CPU cores.
 
 ## Build the UEFI
 
@@ -82,7 +83,12 @@ The Wi-Fi files must come from the same firmware version.
 
 ### About multi-core
 
-Because of how MediaTek's GenieZone operates on registers at EL2, I cannot provide multi-core inside Windows without modifying its kernel. A method that modifies the Windows kernel to achieve multi-core may be provided later.
+MediaTek's GenieZone (EL2) loses the value that Windows passes to every core it starts. [ApBridgeDxe](KlimtPkg/Drivers/ApBridgeDxe/README.md) puts it back, without changing the Windows kernel and without depending on a Windows version. All 8 cores run in Windows 11 build 26100 on one phone. Sleep, restart and long-term stability have not been tested yet with it.
+
+- Boot Menu → CPU Configuration → CPU Cores chooses all 8 cores, the first 4 or only 1. If a core fails the test before Windows starts, Windows gets fewer cores.
+- Windows starts on a Cortex-A720. With the Cortex-X925 first, it stops with 0x5C. "1 core" is therefore slow; for a fast single core build with `BOOT_CPU0=0`.
+- Before Windows starts, the drivers stop their background work and the Boot Menu keeps memory that the Windows boot manager gives back and asks for again. Without this, some starts hung.
+- Do not install KlimtCpuFreq v0.1 together with 8 cores. It looks at the average load of all cores and slows the Cortex-X925 down.
 
 ## License
 
@@ -121,7 +127,8 @@ Wi-Fi 驅動放在 [MS-PL 倉庫](https://github.com/kokochicken88/Project-Windo
 |---|---|
 | PrePi、KlimtMemInfoLib、KlimtSerialPortLib | 以 arm64 核心映像的形式進入、記憶體配置、UART0 |
 | KlimtGopDxe | 1280x2772 command mode 面板的畫面輸出；由顯示 GCE 送幀，cpu3 備援 |
-| KlimtCpuSwitchDxe | 把 UEFI（以及 Windows）從開機核心 Cortex-A720 移到 Cortex-X925 |
+| [ApBridgeDxe](KlimtPkg/Drivers/ApBridgeDxe/README.md#繁體中文) | 讓 Windows 用到全部 8 顆核心，不限這支手機 |
+| KlimtCpuSwitchDxe | 把 UEFI（以及 Windows）從開機核心 Cortex-A720 移到 Cortex-X925。用 `BOOT_CPU0=0` 建置時才會放進映像 |
 | KlimtAcpiDxe、KlimtSmbiosDxe | ACPI 與 SMBIOS 表、X925 時脈請求 |
 | KlimtHighMemDxe | 加入 12 GB RAM 的其餘部分 |
 | KlimtUfsDxe | UFS 4 主控初始化並交接給 Windows |
@@ -135,7 +142,7 @@ Wi-Fi 驅動放在 [MS-PL 倉庫](https://github.com/kokochicken88/Project-Windo
 | KlimtVcpDxe | 替 GPU 驅動啟動影片解碼器的核心。用 `VIDEO=1` 建置時才會放進映像 |
 | KlimtMdProbeDxe、KlimtPmProbeDxe | 數據機與 CPU 電源實驗 |
 
-Windows 在這一版只看得到一顆核心（Cortex-X925）。
+Windows 看得到全部 8 顆核心。
 
 ### 建置 UEFI
 
@@ -172,7 +179,12 @@ Wi-Fi 的幾個檔案必須來自同一版韌體。
 
 ### 關於多核
 
-由於MediaTek GenieZone於EL2暫存器操作之原因，本人無法提供在不動Windows內核的情況下提供系統內多核，未來或將提供更動Windows內核以實現多核之方法。
+聯發科的 GenieZone（EL2）會弄丟 Windows 啟動每顆核心時傳過去的值。[ApBridgeDxe](KlimtPkg/Drivers/ApBridgeDxe/README.md#繁體中文) 把它補回來，不更動 Windows 內核，也不綁 Windows 版本。已在一支手機的 Windows 11 組建 26100 上跑出 8 核；睡眠、重新啟動和長時間穩定性還沒測。
+
+- Boot Menu → CPU Configuration → CPU Cores 可以選全部 8 核、前 4 顆或只用 1 顆。啟動 Windows 前的測試若有核心沒過，Windows 拿到的核心就會變少。
+- Windows 由 Cortex-A720 開機，用 Cortex-X925 開機會停在 0x5C。所以選「1 core」會很慢；想要快的單核，請用 `BOOT_CPU0=0` 建置。
+- 啟動 Windows 前，各驅動會停下背景工作，Boot Menu 也會替 Windows 開機管理程式保留它剛歸還、馬上又要回去的記憶體。沒有這些處理時，有時會卡在開機。
+- 8 核時不要安裝 KlimtCpuFreq v0.1。它看的是所有核心的平均負載，會把 Cortex-X925 降頻。
 
 ### AI 使用聲明
 

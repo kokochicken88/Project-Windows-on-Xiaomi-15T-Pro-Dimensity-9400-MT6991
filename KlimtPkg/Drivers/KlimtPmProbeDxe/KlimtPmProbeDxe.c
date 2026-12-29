@@ -1,4 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0-only */ /* Copyright (c) 2026 Ko_KO_CHICKEN */ /** @file
+  KlimtPmProbeDxe v0.9（2026-12-27）：映像裡有 ApBridgeDxe 時跳過 PM2／PM4——副核心由它測、由它守，不能有第二個驅動去喚醒。
+  其餘同 v0.8。
+  ——以下為 v0.8 說明——
   KlimtPmProbeDxe v0.8（2026-11-08）：PM4 跳過「UEFI 目前所在的核心」。KlimtCpuSwitchDxe 把開機核心搬到 cpu7（X925）後，
   PM4 仍對 cpu7 呼叫 CPU_ON（對自己），x925b 實機就停在 `PM4 cpu7 via=SMC64(0) ctx=0 ...`（推定 GenieZone 把 cpu7 導進 PM4
   小程式後 CPU_OFF，整機沒有核心在跑 UEFI）。其餘同 v0.7。
@@ -73,6 +76,8 @@
 #include <Library/UefiBootServicesTableLib.h>
 #include <Guid/EventGroup.h>
 #include <Protocol/KlimtDiag.h>
+#include <Protocol/ApBridge.h>
+#include <KlimtQuiet.h>
 
 #define PM_CSRAM_DOM0      0x0C2C0F20UL
 #define PM_DOM_STRIDE      0x120UL
@@ -658,6 +663,10 @@ OnIrqTimer (
   )
 {
   gBS->CloseEvent (Event);
+  if (KlimtQuietNow ()) {
+    return;
+  }
+
   XhciIrqProbe ();
 }
 
@@ -674,6 +683,10 @@ OnProbeTimer (
 
   gBS->CloseEvent (Event);
   mTimerEvent = NULL;
+  if (KlimtQuietNow ()) {
+    return;
+  }
+
   Log (C_CYAN, "PM1 DRV V0.6 probe + PM2 PSCI + PM3 xHCI IRQ test");
   Log (C_WHITE, "PM1 CPU MIDR=%08x MPIDR=%lx EL=%u CNTFRQ=%u", (UINT32)ReadMidr (), ReadMpidr (), (UINT32)ReadCurrentEl (),
        (UINT32)ReadCntFrq ());
@@ -684,7 +697,17 @@ OnProbeTimer (
   Lv = MmioRead32 (PM_DVFSRC_BASE + PM_DVFSRC_LEVEL);
   Log (C_GREEN, "PM1 DVFSRC 5F0=%08x cur=%u tgt=%u v=%u dram=%u", Lv, Lv & 0x3F, (Lv >> 8) & 0x3F, (Lv >> 16) & 1,
        (Lv >> 12) & 0xF);
-  PsciProbe ();
+  {
+    EFI_GUID  BridgeGuid = AP_BRIDGE_PROTOCOL_GUID;
+    VOID      *Bridge;
+
+    if (EFI_ERROR (gBS->LocateProtocol (&BridgeGuid, NULL, &Bridge))) {
+      PsciProbe ();
+    } else {
+      Log (C_CYAN, "PM2/PM4 skipped: ApBridgeDxe tests the cores");
+    }
+  }
+
   if (!EFI_ERROR (gBS->CreateEvent (EVT_TIMER | EVT_NOTIFY_SIGNAL, TPL_CALLBACK, OnIrqTimer, NULL, &mIrqEvent))) {
     gBS->SetTimer (mIrqEvent, TimerRelative, PM3_DELAY_100NS);     // v0.6：PM3
   }
@@ -717,5 +740,6 @@ KlimtPmProbeDxeEntry (
   IN EFI_SYSTEM_TABLE  *SystemTable
   )
 {
+  KlimtQuietInit ();
   return gBS->CreateEventEx (EVT_NOTIFY_SIGNAL, TPL_CALLBACK, OnReadyToBoot, NULL, &gEfiEventReadyToBootGuid, &mRtbEvent);
 }

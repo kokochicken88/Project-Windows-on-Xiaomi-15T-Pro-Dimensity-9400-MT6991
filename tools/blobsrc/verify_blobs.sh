@@ -9,7 +9,7 @@ X=${CROSS:-aarch64-linux-gnu-}
 for n in refresh_v1_2 stub5; do
   ${X}as -o "$T/$n.o" "$D/$n.S"; ${X}ld -Ttext=0 -o "$T/$n.elf" "$T/$n.o"; ${X}objcopy -O binary "$T/$n.elf" "$T/$n.bin"
 done
-cp "$D/Dsdt_v0_11.asl" "$T/"; (cd "$T" && iasl -p dsdt Dsdt_v0_11.asl >iasl.log 2>&1) || { cat "$T/iasl.log"; exit 1; }
+cp "$D/Dsdt_v0_40.asl" "$T/"; (cd "$T" && iasl -p dsdt Dsdt_v0_40.asl >iasl.log 2>&1) || { cat "$T/iasl.log"; exit 1; }
 python3 - "$T" "$P" <<'P'
 import re, struct, sys
 t, p = sys.argv[1:]

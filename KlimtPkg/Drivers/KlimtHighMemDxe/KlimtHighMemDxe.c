@@ -48,6 +48,7 @@
 #include <Protocol/DevicePath.h>
 #include <Protocol/PciIo.h>
 #include <Protocol/KlimtDiag.h>
+#include <KlimtQuiet.h>
 
 #define HMEM_APPLY      1                       // 0＝乾跑：只計算與印出
 #define HMEM_FLOOR      0x88800000ULL           // 以下一律不碰（UEFI 現有記憶體、LK 區、DTB、BL31 起點）
@@ -906,6 +907,10 @@ OnDmaTimer (
   )
 {
   gBS->CloseEvent (Event);
+  if (KlimtQuietNow ()) {
+    return;
+  }
+
   if (mWhy != NULL) {
     return;
   }
@@ -1012,6 +1017,7 @@ KlimtHighMemDxeEntry (
   UINTN                  b;
   BOOLEAN                Inside;
 
+  KlimtQuietInit ();
   if (HmemParseDt ()) {
     for (i = 0; i < ARRAY_SIZE (mCsvRsv); i++) {
       HmemAdd (mRsv, &mRsvN, HMEM_MAX_RSV, &mOvf, mCsvRsv[i].Base, mCsvRsv[i].End - mCsvRsv[i].Base);

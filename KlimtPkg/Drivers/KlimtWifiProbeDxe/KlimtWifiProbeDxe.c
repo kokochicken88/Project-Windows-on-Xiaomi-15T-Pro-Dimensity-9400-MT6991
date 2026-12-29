@@ -178,6 +178,7 @@
 #include <Protocol/SimpleFileSystem.h>
 #include <Protocol/BlockIo.h>
 #include <Guid/FileInfo.h>
+#include <KlimtQuiet.h>
 
 #define WF_VER             "V0.22"
 #ifndef WF_ACTIVE
@@ -4490,6 +4491,10 @@ WfCopyTick (
   IN VOID       *Context
   )
 {
+  if (KlimtQuietNow ()) {
+    return;
+  }
+
   mCopyTicks++;
   if (WfCopyTry () || (mCopyTicks >= 480)) {        // 240 s
     if (mCopyTicks >= 480) {
@@ -4548,6 +4553,7 @@ KlimtWifiProbeDxeEntry (
 {
   EFI_STATUS  Status;
 
+  KlimtQuietInit ();
   Status = gBS->CreateEventEx (
                   EVT_NOTIFY_SIGNAL,
                   TPL_CALLBACK,

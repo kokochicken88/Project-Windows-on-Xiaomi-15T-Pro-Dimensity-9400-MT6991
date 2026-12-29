@@ -2,7 +2,7 @@
   v2.0（2026-10-06 第二輪審查）：T08 St=0 的 INT 低電位輪詢不再計入 sy（同步）次數；ACK 行為不變。
   KlimtTouchDxe — MT6991（klimt）觸控驅動 TP2（Goodix GT9916K over SPI6）。
 
-  v1.9（2026-10-01，另一位 AI 助手稽核 T01～T07，Claude 核對屬實後修正；正常路徑行為不變）：
+  v1.9（2026-10-01，另一位 AI 助手稽核 T01～T07，核對屬實後修正；正常路徑行為不變）：
     T01 補讀（>1 點事件）失敗計入連續失敗與停止條件（舊版直接 return，不計、不會停）。
     T02 ACK（寫 0 到 touch_data_addr）失敗 → 這輪不計數、不畫點，下輪重讀同一筆（舊版仍累加 touch／sync 並重畫）；
         計數與畫點移到 ACK 成功之後（TouchReport）。
@@ -49,6 +49,7 @@
 #include <Protocol/GraphicsOutput.h>
 #include <Guid/EventGroup.h>
 #include <Protocol/KlimtDiag.h>
+#include <KlimtQuiet.h>
 
 // ---------------------------------------------------------------------------
 //  基底
@@ -1139,6 +1140,10 @@ OnPoll (
   BOOLEAN  DoTouch;
   BOOLEAN  DoOther;
 
+  if (KlimtQuietNow ()) {
+    return;
+  }
+
   DoTouch = FALSE;
   DoOther = FALSE;
   Points  = 0;
@@ -1490,6 +1495,7 @@ KlimtTouchDxeEntry (
   IN EFI_SYSTEM_TABLE  *SystemTable
   )
 {
+  KlimtQuietInit ();
   gBS->CreateEventEx (
          EVT_NOTIFY_SIGNAL,
          TPL_CALLBACK,

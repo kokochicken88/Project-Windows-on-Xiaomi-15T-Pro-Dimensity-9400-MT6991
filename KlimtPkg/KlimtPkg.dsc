@@ -38,6 +38,8 @@
 
   # TRUE = start the cores of the video decoder for KlimtGpu (KlimtVcpDxe, reserves 128 MB of RAM).
   DEFINE KLIMT_VIDEO_DECODE      = FALSE
+  DEFINE KLIMT_BOOT_CPU0         = TRUE      # Windows stops with 0x5C (0x9000) when an A720 follows an X925 boot core.
+                                           # FALSE: UEFI and Windows move to the X925, for one core only
 
   #
   # Network definition
@@ -318,6 +320,13 @@
   KlimtPkg/Drivers/KlimtWifiProbeDxe/KlimtWifiProbeDxe.inf
   KlimtPkg/Drivers/KlimtHighMemDxe/KlimtHighMemDxe.inf
   KlimtPkg/Drivers/KlimtAcpiDxe/KlimtAcpiDxe.inf
+  KlimtPkg/Drivers/ApBridgeDxe/ApBridgeDxe.inf {
+    <BuildOptions>
+      # Always the same place, so that the record of the last start is found again after a warm reset. A small piece of
+      # RAM between two reserved regions (KlimtHighMemDxe range 01): the memory below 0x88800000, from which boot
+      # loaders are loaded, stays in one piece.
+      GCC:*_*_*_CC_FLAGS = -DAP_BRIDGE_BASE_HINT=0x8E540000ULL -DAP_BRIDGE_POLL_US=1000 -DAP_BRIDGE_REST_US=20000
+  }
   KlimtPkg/Drivers/KlimtBootDxe/KlimtBootDxe.inf
   KlimtPkg/Application/KlimtBootApp/KlimtBootApp.inf
   KlimtPkg/Drivers/KlimtAudProbeDxe/KlimtAudProbeDxe.inf {
