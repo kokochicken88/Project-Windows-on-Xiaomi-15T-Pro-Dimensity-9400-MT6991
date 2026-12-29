@@ -1,6 +1,6 @@
 # ApBridgeDxe
 
-Lets Windows on ARM start all CPU cores on firmware that loses the PSCI `context_id`. It is a normal EDK II driver, not tied to one phone or one Windows version.
+Lets Windows on ARM start all CPU cores on firmware that loses the PSCI `context_id`. It is a normal EDK II driver and is not tied to one Windows version. Only tested on the Xiaomi 15T Pro; other phones are not guaranteed to work.
 
 [繁體中文](#繁體中文)
 
@@ -39,7 +39,7 @@ Tested on one Xiaomi 15T Pro (MT6991) with Windows 11 build 26100: all 8 cores r
 
 ## 繁體中文
 
-讓 Windows on ARM 在會弄丟 PSCI `context_id` 的韌體上啟動全部核心。它是一般的 EDK II 驅動，不綁特定手機，也不綁特定 Windows 版本。
+讓 Windows on ARM 在會弄丟 PSCI `context_id` 的韌體上啟動全部核心。它是一般的 EDK II 驅動，不綁特定 Windows 版本。只在小米 15T Pro 上測過，其他手機不保證能用。
 
 ### 問題
 

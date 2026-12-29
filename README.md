@@ -31,7 +31,7 @@ The Wi-Fi driver is in the [MS-PL repository](https://github.com/kokochicken88/P
 |---|---|
 | PrePi, KlimtMemInfoLib, KlimtSerialPortLib | Entry as an arm64 kernel image, memory map, UART0 |
 | KlimtGopDxe | Graphics output on the 1280x2772 command mode panel; frames are pushed by the display GCE, with cpu3 as fallback |
-| [ApBridgeDxe](KlimtPkg/Drivers/ApBridgeDxe/README.md) | Gives Windows all 8 cores. Not specific to this phone |
+| [ApBridgeDxe](KlimtPkg/Drivers/ApBridgeDxe/README.md) | Gives Windows all 8 cores |
 | KlimtCpuSwitchDxe | Moves UEFI, and so Windows, from the Cortex-A720 boot core to the Cortex-X925. Only in the image when it is built with `BOOT_CPU0=0` |
 | KlimtAcpiDxe, KlimtSmbiosDxe | ACPI and SMBIOS tables, X925 clock request |
 | KlimtHighMemDxe | Adds the rest of the 12 GB RAM |
@@ -127,7 +127,7 @@ Wi-Fi 驅動放在 [MS-PL 倉庫](https://github.com/kokochicken88/Project-Windo
 |---|---|
 | PrePi、KlimtMemInfoLib、KlimtSerialPortLib | 以 arm64 核心映像的形式進入、記憶體配置、UART0 |
 | KlimtGopDxe | 1280x2772 command mode 面板的畫面輸出；由顯示 GCE 送幀，cpu3 備援 |
-| [ApBridgeDxe](KlimtPkg/Drivers/ApBridgeDxe/README.md#繁體中文) | 讓 Windows 用到全部 8 顆核心，不限這支手機 |
+| [ApBridgeDxe](KlimtPkg/Drivers/ApBridgeDxe/README.md#繁體中文) | 讓 Windows 用到全部 8 顆核心 |
 | KlimtCpuSwitchDxe | 把 UEFI（以及 Windows）從開機核心 Cortex-A720 移到 Cortex-X925。用 `BOOT_CPU0=0` 建置時才會放進映像 |
 | KlimtAcpiDxe、KlimtSmbiosDxe | ACPI 與 SMBIOS 表、X925 時脈請求 |
 | KlimtHighMemDxe | 加入 12 GB RAM 的其餘部分 |
