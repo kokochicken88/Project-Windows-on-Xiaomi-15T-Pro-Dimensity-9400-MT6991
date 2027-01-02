@@ -31,7 +31,7 @@ Before Windows starts, `Prepare()` starts and stops every core and runs the whol
 
 ## Status
 
-Tested on one Xiaomi 15T Pro (MT6991) with Windows 11 build 26100: all 8 cores run. Sleep, restart from Windows and long-term stability have not been tested yet. Other phones, other Windows versions and Linux have not been tested on hardware.
+Tested on one Xiaomi 15T Pro (MT6991) with Windows 11 build 26100: all 8 cores run. Three restarts from Windows, switching the screen off and on five times, and 49 minutes of alternating load and rest on all cores ran without errors. Real sleep is not tested: the UEFI of this phone offers Windows no sleep state. Other phones, other Windows versions and Linux have not been tested on hardware.
 
 `AP_BRIDGE_FLAG_MARKS` draws one small square per core while the system starts them. On klimt it is on when Debug Mode is on. After a warm restart, the Boot Menu shows how far the last start came.
 
@@ -68,6 +68,6 @@ Windows 用 PSCI `CPU_ON` 啟動核心，並把每顆核心專屬資料區的位
 
 ### 現況
 
-只在一支小米 15T Pro（MT6991）與 Windows 11 組建 26100 上測過：8 顆核心都能運作。睡眠、從 Windows 重新啟動和長時間穩定性還沒測。其他手機、其他 Windows 版本和 Linux 都沒有實機測過。
+只在一支小米 15T Pro（MT6991）與 Windows 11 組建 26100 上測過：8 顆核心都能運作。從 Windows 重新啟動 3 次、關閉再開啟螢幕 5 次，以及所有核心 49 分鐘的負載與休息交替測試都沒有出錯。真正的睡眠沒有測過：這支手機的 UEFI 沒有提供 Windows 睡眠狀態。其他手機、其他 Windows 版本和 Linux 都沒有實機測過。
 
 `AP_BRIDGE_FLAG_MARKS` 會在系統啟動核心時，每顆核心畫一個小方塊；klimt 在 Debug Mode 開啟時使用。暖重啟後，Boot Menu 會顯示上次啟動走到哪一步。

@@ -1,4 +1,8 @@
 /* SPDX-License-Identifier: GPL-2.0-only */ /* Copyright (c) 2026 Ko_KO_CHICKEN */ /** @file
+  KlimtBootApp v0.10（2027-01-01）——修 Overclock 頁與 X925 時脈量測。開機核心改成 A720 之後，「measured」量到的一直是
+    A720，所以不管要求多少都不會動。現在由 ApBridgeDxe 的 MeasureClock() 把 X925 開起來、用它自己的週期計數器量。
+    選好頻率就立刻套用並量測；選 Off 立刻回到表上的頻率；重新開機與關機前不再寫超頻值。
+
   KlimtBootApp v0.8（2026-12-27）——多核心。CPU 頁加「CPU Cores」（全部／只用 X925）、X4 與 A720 的最高頻率、
     「Test all cores now」（只測不開機，逐顆印啟動時間與實測 MHz）。開作業系統之前呼叫 ApBridgeDxe 的 Prepare()：逐顆實測，
     通過的才在 MADT 啟用，結果同步到 DSDT 的 CPUn（旗標頁）與 SMBIOS 的啟用核心數；失敗就是單核照開。CPU 頁也顯示上一次
@@ -56,7 +60,7 @@
 #define KLIMT_QUIET_SENDER
 #include <KlimtQuiet.h>
 
-#define APP_VERSION      "0.9"
+#define APP_VERSION      "0.10"
 
 #ifdef KLIMT_HOST_SIM             // Linux host simulation only (tests/), never in the firmware build
 UINT64  HostSimCnt (VOID);
@@ -184,7 +188,8 @@ STATIC CONST EFI_GUID                mFlagPageGuid = KLIMT_FLAG_PAGE_GUID;
 STATIC CONST EFI_GUID                mSmbios3Guid  = { 0xf2fd1544, 0x9794, 0x4a2c, { 0x99, 0x2e, 0xe5, 0xbb, 0xcf, 0x20, 0xe3, 0x94 } };
 STATIC UINT32                        mOcValue;        // 0 = off; else FDVFS units (session only)
 STATIC UINT32                        mLastWritten;    // FDVFS value last written by us
-STATIC UINT32                        mMeasured;       // MHz
+STATIC UINT32                        mMeasured;       // MHz of the X925, 0 = not measured
+STATIC UINT32                        mBootMhz;        // MHz of the core that runs UEFI
 STATIC UINT64                        mStartCnt;
 STATIC UINT64                        mCntFrq;
 STATIC EFI_HANDLE                    mImage;
@@ -1062,25 +1067,6 @@ MhzToFdvfs (
   return (Mhz * 1000 + FDVFS_UNIT_KHZ - 1) / FDVFS_UNIT_KHZ;
 }
 
-/** Write the X925 request; Value in FDVFS units. Returns measured MHz (after 30 ms settle). **/
-STATIC
-UINT32
-CpuRequest (
-  IN UINT32  Value
-  )
-{
-  if (!FdvfsOk ()) {
-    return 0;
-  }
-
-  MmioWrite32 (D2_BASE + 0x84, MmioRead32 (D2_BASE + 0x84) | 1);   // ENABLE (as vendor cpu_init; ACPI v0.10 did it)
-  MmioWrite32 (FDVFS_CPU7_REQ, Value);
-  mLastWritten = Value;
-  gBS->Stall (30000);
-  mMeasured = MeasureMhz ();
-  return mMeasured;
-}
-
 STATIC
 UINT32
 SessionFdvfs (
@@ -1416,6 +1402,84 @@ SetStatus (
   mStatusColor = Color;
 }
 
+STATIC
+BOOLEAN
+BootIsX925 (
+  VOID
+  )
+{
+  return (BOOLEAN)(((BootMpidr () >> 8) & 0xFF) == 7);
+}
+
+/**
+  The clock of the X925, 0 = it cannot be measured. It is normally off while this menu runs: ApBridgeDxe starts it,
+  lets it count its own cycles and switches it off again.
+**/
+STATIC
+UINT32
+MeasureX925 (
+  VOID
+  )
+{
+  EFI_STATUS  Status;
+  UINT32      Mhz;
+
+  if (BootIsX925 ()) {
+    gBS->Stall (30000);
+    return MeasureMhz ();
+  }
+
+  if ((CoreReport () == NULL) || (mBridge->Revision < 0x00010001)) {
+    return 0;
+  }
+
+  Status = mBridge->MeasureClock (mBridge, 0x700, 50000, &Mhz);
+  AsciiStrCpyS (mCoreLine, sizeof (mCoreLine), "not tested yet");
+  mCoreColor = P_FG;
+  Log (EFI_ERROR (Status) ? C_YELLOW : C_CYAN, "MENU X925 request %u, measured on cpu7: %u MHz (%r)", mLastWritten, Mhz, Status);
+  return EFI_ERROR (Status) ? 0 : Mhz;
+}
+
+/** Write the X925 request; Value in FDVFS units. It stays in force when the core is switched on later. **/
+STATIC
+VOID
+CpuRequest (
+  IN UINT32  Value
+  )
+{
+  if (!FdvfsOk ()) {
+    return;
+  }
+
+  MmioWrite32 (D2_BASE + 0x84, MmioRead32 (D2_BASE + 0x84) | 1);   // ENABLE (as vendor cpu_init; ACPI v0.10 did it)
+  MmioWrite32 (FDVFS_CPU7_REQ, Value);
+  mLastWritten = Value;
+}
+
+/** Request, measure, and say what came out of it. **/
+STATIC
+VOID
+ApplyAndMeasure (
+  IN UINT32  Value
+  )
+{
+  if (!FdvfsOk ()) {
+    mMeasured = 0;
+    SetStatus (P_WARN, " no clock control (FDVFS magic missing)");
+    return;
+  }
+
+  CpuRequest (Value);
+  mMeasured = MeasureX925 ();
+  if (mMeasured == 0) {
+    SetStatus (P_WARN, " %u MHz requested, X925 could not be measured", Value * 26);
+  } else if (mMeasured + 60 < Value * 26) {
+    SetStatus (P_WARN, " %u MHz requested -> %u MHz (held back)", Value * 26, mMeasured);
+  } else {
+    SetStatus (P_OK, " %u MHz requested -> %u MHz measured", Value * 26, mMeasured);
+  }
+}
+
 /** generic picker in a red box; returns chosen index or -1 **/
 STATIC
 INTN
@@ -1544,7 +1608,7 @@ BuildItems (
         AsciiSPrint (mLbl[0], sizeof (mLbl[0]), "Overclock request     [%u MHz (%u)]", mOcValue * 26, mOcValue);
       }
 
-      Item ("Apply now and measure");
+      Item ("Measure again");
       Item ("< Back");
       break;
     case PgDiag:
@@ -1597,7 +1661,7 @@ DrawInfo (
       TextF (1, Row++, P_FG, P_BG, "CPU      starts on cpu%u (%a), cores: %a", (UINT32)(BootMpidr () >> 8) & 0xFF,
              CoreName (BootMpidr ()), CoresText ());
       TextF (1, Row++, mCoreColor, P_BG, "Cores    %a", mCoreLine);
-      TextF (1, Row++, P_FG, P_BG, "Clock    %u MHz measured, request %u (%u MHz)", mMeasured, mLastWritten, mLastWritten * 26);
+      TextF (1, Row++, P_FG, P_BG, "Clock    this core %u MHz, X925 request %u MHz", mBootMhz, mLastWritten * 26);
       TextF (1, Row++, P_FG, P_BG, "Memory   12 GB LPDDR5X");
       TextF (1, Row++, P_FG, P_BG, "Settings %a", mSetNote);
       TextF (1, Row++, P_FG, P_BG, "Uptime   %u s in Boot Menu (boot wait %u s)", SecondsSinceStart (), mSet.BootWait);
@@ -1605,7 +1669,7 @@ DrawInfo (
     case PgCpu:
       TextF (1, Row++, P_FG, P_BG, "Fixed: X925 stays at the maximum.");
       TextF (1, Row++, P_FG, P_BG, "Windows governor: KlimtCpuFreq scales 798..max.");
-      TextF (1, Row++, P_FG, P_BG, "FDVFS %a  request %u  measured %u MHz", FdvfsOk () ? "OK" : "MISSING", mLastWritten,
+      TextF (1, Row++, P_FG, P_BG, "FDVFS %a  X925 request %u MHz, measured %u", FdvfsOk () ? "OK" : "MISSING", mLastWritten * 26,
              mMeasured);
       {
         CONST AP_BRIDGE_REPORT  *R;
@@ -1662,8 +1726,14 @@ DrawInfo (
       TextF (1, Row++, P_WARN, P_BG, "Above the 3730 MHz table top. Only the frequency");
       TextF (1, Row++, P_WARN, P_BG, "request is raised; voltage stays with MCUPM.");
       TextF (1, Row++, P_WARN, P_BG, "May crash. Never saved: lost at power off.");
-      TextF (1, Row++, P_FG, P_BG, "If measured stays ~3730, firmware clamps it.");
+      TextF (1, Row++, P_FG, P_BG, "If measured stays ~3740, firmware clamps it.");
       TextF (1, Row++, P_FG, P_BG, "Request %u (%u MHz) -> measured %u MHz", mLastWritten, mLastWritten * 26, mMeasured);
+      TextF (1, Row++, P_FG, P_BG, "KlimtCpuFreq, if installed in Windows, undoes it.");
+
+      if ((mSet.Cores != 0) && !BootIsX925 ()) {
+        TextF (1, Row++, P_WARN, P_BG, "CPU Cores is not \"All 8\": Windows gets no X925.");
+      }
+
       break;
     case PgDiag:
      #ifdef KLIMT_HOST_SIM
@@ -1683,7 +1753,7 @@ DrawInfo (
       TextF (1, Row++, P_FG, P_BG, "FDVFS magic %08x  req %u", MmioRead32 (FDVFS_MAGIC_REG), MmioRead32 (FDVFS_CPU7_REQ));
       TextF (1, Row++, P_FG, P_BG, "D2 EN %08x HW %08x LUT0 %u n=%u", MmioRead32 (D2_BASE + 0x84),
              MmioRead32 (D2_BASE + 0x8C), mLut[0], (UINT32)mLutN);
-      TextF (1, Row++, P_FG, P_BG, "Measured X925 clock  %u MHz", MeasureMhz ());
+      TextF (1, Row++, P_FG, P_BG, "Clock of this core (cpu%u)  %u MHz", (UINT32)(Mpidr >> 8) & 0xFF, MeasureMhz ());
       TextF (1, Row++, P_FG, P_BG, "File systems: USB %u  USB boot %a", (UINT32)mUsbFs, mUsbBoot ? "yes" : "no");
       TextF (1, Row++, P_FG, P_BG, "Diag protocol rev %08x", (mDiag != NULL) ? mDiag->Revision : 0);
       break;
@@ -1838,9 +1908,8 @@ Activate (
           mDirtySet           = TRUE;
         }
       } else if (*Sel == 5) {
-        mOcValue = 0;
-        M        = CpuRequest (MhzToFdvfs (mSet.CpuMaxMhz));
-        SetStatus (FdvfsOk () ? P_OK : P_WARN, " %u MHz requested -> %u MHz measured", mSet.CpuMaxMhz, M);
+        mOcValue = 0;                                // this item is the table clock: it ends an overclock
+        ApplyAndMeasure (MhzToFdvfs (mSet.CpuMaxMhz));
       } else if (*Sel == 6) {
         M          = mSet.Cores;
         mSet.Cores = 0;
@@ -1861,15 +1930,16 @@ Activate (
         }
 
         r = Pick ("Overclock request", It, 13, (mOcValue > 144) ? (mOcValue - 144) : 0);
+        DrawPage (*Pg, *Sel, -1);                    // take the list away before the question
         if (r == 0) {
           mOcValue = 0;
+          ApplyAndMeasure (SessionFdvfs ());
         } else if ((r > 0) && PickYesNo ("Run above table top?", FALSE)) {
           mOcValue = 144 + (UINT32)r;
+          ApplyAndMeasure (SessionFdvfs ());
         }
       } else if (*Sel == 1) {
-        M = CpuRequest (SessionFdvfs ());
-        SetStatus ((M > mLut[0] + 20) ? P_OK : P_WARN, " request %u (%u MHz) -> %u MHz %a", mLastWritten,
-                   mLastWritten * 26, M, (M > mLut[0] + 20) ? "ABOVE TABLE" : "(clamped?)");
+        ApplyAndMeasure (SessionFdvfs ());
       } else {
         *Pg = PgMain; *Sel = 4;
       }
@@ -2289,7 +2359,10 @@ DoBoot (
   }
 
   DiagMode (mSet.Debug ? KLIMT_DIAG_MODE_DEBUG : KLIMT_DIAG_MODE_QUIET);
-  (VOID)CpuRequest (SessionFdvfs ());
+  if ((A != ActReboot) && (A != ActPowerOff)) {
+    CpuRequest (SessionFdvfs ());
+  }
+
   Log (C_CYAN, "MENU cpu mode %u max %u oc %u -> fdvfs %u measured %u MHz", mSet.CpuMode, mSet.CpuMaxMhz, mOcValue,
        mLastWritten, mMeasured);
   PublishForWindows ();
@@ -2386,10 +2459,11 @@ KlimtBootAppMain (
 
   ReadLut ();
   LoadSettings ();
-  mMeasured    = MeasureMhz ();
+  mBootMhz     = MeasureMhz ();
+  mMeasured    = BootIsX925 () ? mBootMhz : 0;
   mLastWritten = MmioRead32 (FDVFS_CPU7_REQ);
   Log (C_WHITE, "MENU %a; debug %u timeout %u wait %u cpu %u/%u; lut %u..%u; %u MHz", mSetNote, mSet.Debug,
-       mSet.MenuTimeout, mSet.BootWait, mSet.CpuMode, mSet.CpuMaxMhz, mLut[0], mLut[mLutN - 1], mMeasured);
+       mSet.MenuTimeout, mSet.BootWait, mSet.CpuMode, mSet.CpuMaxMhz, mLut[0], mLut[mLutN - 1], mBootMhz);
 
   Status = gBS->LocateProtocol (&gEfiGraphicsOutputProtocolGuid, NULL, (VOID **)&mGop);
   if (!EFI_ERROR (Status) && (mGop->Mode != NULL) && (mGop->Mode->Info != NULL)) {

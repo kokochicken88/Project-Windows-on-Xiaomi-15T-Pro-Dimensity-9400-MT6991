@@ -21,7 +21,7 @@
 #define AP_BRIDGE_PROTOCOL_GUID \
   { 0x9b0e7a53, 0x41d6, 0x4c1f, { 0x8a, 0x27, 0xd5, 0x3c, 0x60, 0x1b, 0xf4, 0x92 } }
 
-#define AP_BRIDGE_PROTOCOL_REVISION  0x00010000
+#define AP_BRIDGE_PROTOCOL_REVISION  0x00010001
 #define AP_BRIDGE_CORES              32
 
 #define AP_BRIDGE_FLAG_MARKS         0x1    // see Prepare()
@@ -134,10 +134,30 @@ CONST AP_BRIDGE_REPORT *
   IN AP_BRIDGE_PROTOCOL  *This
   );
 
+/**
+  Start one core that is off, keep it busy for WarmupUs (100 ms at most), measure its clock with its cycle counter and
+  power it off again. Afterwards no core is prepared for the operating system: call Prepare() again before starting one.
+
+  @param Mpidr     the affinity as in the MADT
+  @param Mhz       its clock
+  @retval EFI_NOT_FOUND     not in the MADT, or it is the core that runs UEFI
+  @retval EFI_NOT_READY     the core is not off
+  @retval EFI_DEVICE_ERROR  it did not start, or did not measure anything
+**/
+typedef
+EFI_STATUS
+(EFIAPI *AP_BRIDGE_MEASURE_CLOCK)(
+  IN  AP_BRIDGE_PROTOCOL  *This,
+  IN  UINT64              Mpidr,
+  IN  UINT32              WarmupUs,
+  OUT UINT32              *Mhz
+  );
+
 struct _AP_BRIDGE_PROTOCOL {
   UINT32                  Revision;
   AP_BRIDGE_PREPARE       Prepare;
   AP_BRIDGE_GET_REPORT    GetReport;
+  AP_BRIDGE_MEASURE_CLOCK MeasureClock;  // revision 1.1
 };
 
 #endif // AP_BRIDGE_PROTOCOL_H_

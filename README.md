@@ -11,7 +11,7 @@ UEFI firmware (EDK II) and drivers for running Windows on ARM on bare metal on t
 | Folder | Content |
 |---|---|
 | `KlimtPkg`, `tools` | The UEFI platform package and its build tools |
-| [`windows`](windows/README.md) | Windows drivers: storage, USB, touch, buttons, battery, audio, [GPU with Vulkan](windows/KlimtGpu/README.md) and the kernel part for the cameras |
+| [`windows`](windows/README.md) | Windows drivers: storage, USB, touch, buttons, battery, audio, [GPU with Vulkan](windows/KlimtGpu/README.md), [4G data and text messages](windows/KlimtModem/README.md) and the kernel part for the cameras |
 | [`windows-install`](windows-install/README.md) | Scripts that install Windows on the phone's storage next to Android. They rewrite the partition table: follow the [step-by-step guide](windows/README.md#install-step-by-step) |
 
 The Wi-Fi driver is in the [MS-PL repository](https://github.com/kokochicken88/Project-Windows-on-Xiaomi-15T-Pro-Dimensity-9400-MT6991-MS-PL), because its license cannot be combined with the GPL.
@@ -22,7 +22,7 @@ The Wi-Fi driver is in the [MS-PL repository](https://github.com/kokochicken88/P
 - **Flash only the `boot` partition of a slot you can restore, and back up first.** Never flash `lk`, `tee`, `gz`, `preloader` or any other boot-chain partition. We know of no public tool that can recover this chip if those are damaged.
 - The phone's storage is writable from the UEFI Shell in this image. A wrong command there can destroy Android or your data.
 - The Cortex-X925 is requested at up to 3.73 GHz and gets hot. Lower it in Boot Menu → CPU Configuration. The Overclock page is experimental.
-- `KlimtMdProbeDxe` powers up the modem on every boot. To leave it out, comment out its line in `KlimtPkg/KlimtFvMain.fdf.inc`.
+- The modem is only started if you put its files on the EFI system partition ([4G guide](windows/KlimtModem/README.md)). Without them it is left alone.
 - No warranty. You do this at your own risk.
 
 ## What is in KlimtPkg
@@ -44,7 +44,8 @@ The Wi-Fi driver is in the [MS-PL repository](https://github.com/kokochicken88/P
 | KlimtWifiProbeDxe | MT6653 Wi-Fi start-up and hand-over to the Windows driver |
 | KlimtGpuProbeDxe | Tests the GPU with your phone's Mali firmware and shows it to Windows if it works |
 | KlimtVcpDxe | Starts the cores of the video decoder for the GPU driver. Only in the image when it is built with `VIDEO=1` |
-| KlimtMdProbeDxe, KlimtPmProbeDxe | Modem and CPU power experiments |
+| KlimtMdProbeDxe | Starts the modem with your phone's files, radio off, and hands it to the Windows driver |
+| KlimtPmProbeDxe | CPU power readout |
 
 Windows sees all 8 CPU cores.
 
@@ -78,12 +79,13 @@ These are proprietary and will not be provided here. Everything except the featu
 | `WIFI_MT6653_PATCH_MCU_2g2a_1_hdr.bin` | `KlimtPkg/Firmware/Mt6653/` before building; the build script picks it up | Wi-Fi |
 | `WIFI_RAM_CODE_MT6653_2g2a_1.bin`, `WIFI_MT6653_PHY_RAM_CODE_2g2a_1.bin`, `WIFI` (your Wi-Fi NVRAM) | `\klimt\wifi\` on the EFI system partition | Wi-Fi |
 | `mali_csffw.bin` | `\klimt\gpu\` on the EFI system partition, and `windows/KlimtGpu/` when you build the driver ([how](windows/KlimtGpu/README.md#install)) | GPU |
+| Modem files (`nvdata`, `protect_f` and others) | `\klimt\md\fs\` on the EFI system partition; scripts copy them ([how](windows/KlimtModem/README.md#install)) | 4G |
 
 The Wi-Fi files must come from the same firmware version.
 
 ### About multi-core
 
-MediaTek's GenieZone (EL2) loses the value that Windows passes to every core it starts. [ApBridgeDxe](KlimtPkg/Drivers/ApBridgeDxe/README.md) puts it back, without changing the Windows kernel and without depending on a Windows version. All 8 cores run in Windows 11 build 26100 on one phone. Sleep, restart and long-term stability have not been tested yet with it.
+MediaTek's GenieZone (EL2) loses the value that Windows passes to every core it starts. [ApBridgeDxe](KlimtPkg/Drivers/ApBridgeDxe/README.md) puts it back, without changing the Windows kernel and without depending on a Windows version. All 8 cores run in Windows 11 build 26100 on one phone. Restarting from Windows, switching the screen off and on, and 49 minutes of alternating load and rest ran without errors. This UEFI offers Windows no sleep state, so only the screen switches off.
 
 - Boot Menu → CPU Configuration → CPU Cores chooses all 8 cores, the first 4 or only 1. If a core fails the test before Windows starts, Windows gets fewer cores.
 - Windows starts on a Cortex-A720. With the Cortex-X925 first, it stops with 0x5C. "1 core" is therefore slow; for a fast single core build with `BOOT_CPU0=0`.
@@ -107,7 +109,7 @@ Issues and test reports are welcome. Pull requests are not merged for now, becau
 | 資料夾 | 內容 |
 |---|---|
 | `KlimtPkg`、`tools` | UEFI 平台套件和建置工具 |
-| [`windows`](windows/README.md) | Windows 驅動程式：儲存空間、USB、觸控、按鍵、電池、音訊、[GPU 與 Vulkan](windows/KlimtGpu/README.md#繁體中文)，以及相機的核心部分 |
+| [`windows`](windows/README.md) | Windows 驅動程式：儲存空間、USB、觸控、按鍵、電池、音訊、[GPU 與 Vulkan](windows/KlimtGpu/README.md#繁體中文)、[4G 上網與簡訊](windows/KlimtModem/README.md#繁體中文)，以及相機的核心部分 |
 | [`windows-install`](windows-install/README.md) | 把 Windows 裝進手機儲存空間、與 Android 並存的腳本。會改寫分割表，請照[安裝步驟](windows/README.md#安裝步驟)做 |
 
 Wi-Fi 驅動放在 [MS-PL 倉庫](https://github.com/kokochicken88/Project-Windows-on-Xiaomi-15T-Pro-Dimensity-9400-MT6991-MS-PL#繁體中文)，因為它的授權不能和 GPL 合在一起。
@@ -118,7 +120,7 @@ Wi-Fi 驅動放在 [MS-PL 倉庫](https://github.com/kokochicken88/Project-Windo
 - **只刷你能還原的那個槽的 `boot`，而且先備份。** 絕對不要刷 `lk`、`tee`、`gz`、`preloader` 或任何開機鏈分割區，壞掉後目前沒有已知的公開工具能救回來。
 - 映像裡的 UEFI Shell 可以寫入手機儲存空間，指令打錯可能毀掉 Android 或你的資料。
 - Cortex-X925 最高請求 3.73 GHz，會燙。可在 Boot Menu → CPU Configuration 調低。Overclock 頁是實驗功能。
-- `KlimtMdProbeDxe` 每次開機都會啟動數據機。不想要的話，把 `KlimtPkg/KlimtFvMain.fdf.inc` 裡它那一行註解掉。
+- 只有把數據機的檔案放進 EFI 系統分割區，UEFI 才會啟動數據機（見 [4G 說明](windows/KlimtModem/README.md#繁體中文)）；沒放就完全不碰。
 - 沒有任何保固，風險自負。
 
 ### KlimtPkg 內容
@@ -140,7 +142,8 @@ Wi-Fi 驅動放在 [MS-PL 倉庫](https://github.com/kokochicken88/Project-Windo
 | KlimtWifiProbeDxe | MT6653 Wi-Fi 啟動並交接給 Windows 驅動 |
 | KlimtGpuProbeDxe | 用你手機的 Mali 韌體測試 GPU，正常才讓 Windows 看到它 |
 | KlimtVcpDxe | 替 GPU 驅動啟動影片解碼器的核心。用 `VIDEO=1` 建置時才會放進映像 |
-| KlimtMdProbeDxe、KlimtPmProbeDxe | 數據機與 CPU 電源實驗 |
+| KlimtMdProbeDxe | 用你手機的檔案啟動數據機（射頻關著），再交給 Windows 驅動 |
+| KlimtPmProbeDxe | 讀取 CPU 電源狀態 |
 
 Windows 看得到全部 8 顆核心。
 
@@ -174,12 +177,13 @@ EDK2=/path/to/edk2 bash tools/build-klimt.sh
 | `WIFI_MT6653_PATCH_MCU_2g2a_1_hdr.bin` | 建置前放進 `KlimtPkg/Firmware/Mt6653/`，建置腳本會自動打包 | Wi-Fi |
 | `WIFI_RAM_CODE_MT6653_2g2a_1.bin`、`WIFI_MT6653_PHY_RAM_CODE_2g2a_1.bin`、`WIFI`（你手機的 Wi-Fi NVRAM） | EFI 系統分割區的 `\klimt\wifi\` | Wi-Fi |
 | `mali_csffw.bin` | EFI 系統分割區的 `\klimt\gpu\`；建置驅動時也要放進 `windows/KlimtGpu/`（[做法](windows/KlimtGpu/README.md#安裝)） | GPU |
+| 數據機的檔案（`nvdata`、`protect_f` 等） | EFI 系統分割區的 `\klimt\md\fs\`，由腳本複製（[做法](windows/KlimtModem/README.md#安裝)） | 4G |
 
 Wi-Fi 的幾個檔案必須來自同一版韌體。
 
 ### 關於多核
 
-聯發科的 GenieZone（EL2）會弄丟 Windows 啟動每顆核心時傳過去的值。[ApBridgeDxe](KlimtPkg/Drivers/ApBridgeDxe/README.md#繁體中文) 把它補回來，不更動 Windows 內核，也不綁 Windows 版本。已在一支手機的 Windows 11 組建 26100 上跑出 8 核；睡眠、重新啟動和長時間穩定性還沒測。
+聯發科的 GenieZone（EL2）會弄丟 Windows 啟動每顆核心時傳過去的值。[ApBridgeDxe](KlimtPkg/Drivers/ApBridgeDxe/README.md#繁體中文) 把它補回來，不更動 Windows 內核，也不綁 Windows 版本。已在一支手機的 Windows 11 組建 26100 上跑出 8 核；從 Windows 重新啟動、關閉再開啟螢幕，以及 49 分鐘的負載與休息交替測試都沒有出錯。這個 UEFI 沒有提供 Windows 睡眠狀態，所以只會關螢幕。
 
 - Boot Menu → CPU Configuration → CPU Cores 可以選全部 8 核、前 4 顆或只用 1 顆。啟動 Windows 前的測試若有核心沒過，Windows 拿到的核心就會變少。
 - Windows 由 Cortex-A720 開機，用 Cortex-X925 開機會停在 0x5C。所以選「1 core」會很慢；想要快的單核，請用 `BOOT_CPU0=0` 建置。

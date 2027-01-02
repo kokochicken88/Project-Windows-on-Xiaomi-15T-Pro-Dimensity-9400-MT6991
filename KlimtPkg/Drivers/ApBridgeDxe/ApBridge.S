@@ -320,9 +320,25 @@ ApBridgeReport:
   orr   x5, x9, #(1 << 12)              // instruction cache on, else this measures the memory
   msr   sctlr_el1, x5
   isb
+  ldr   w17, [x2, #P_METER]
+  cbz   w17, 5f
+  msr   pmccfiltr_el0, xzr              // count in EL1
+  mov   x5, #(1 << 31)
+  msr   pmcntenset_el0, x5
+  mrs   x5, pmcr_el0
+  orr   x5, x5, #(1 << 0)               // E
+  orr   x5, x5, #(1 << 6)               // LC: 64 bits
+  bic   x5, x5, #(1 << 3)               // D: every cycle, not every 64th
+  msr   pmcr_el0, x5
+  isb
+5:
   ldr   x15, [x2, #P_WARMUP]            // first round: let the clock settle, second round: count
   ldr   x16, [x2, #P_MEASURE]
 1:
+  cbz   w17, 6f
+  isb
+  mrs   x18, pmccntr_el0
+6:
   mov   x13, #0
   mrs   x5, cntvct_el0
   add   x15, x15, x5
@@ -339,6 +355,12 @@ ApBridgeReport:
   b     1b
 4:
   sub   x14, x14, x5
+  cbz   w17, 7f
+  isb
+  mrs   x5, pmccntr_el0
+  subs  x5, x5, x18
+  csel  x13, x5, x13, ne                // a counter that stands still: keep the additions
+7:
   msr   sctlr_el1, x9
   isb
 2:

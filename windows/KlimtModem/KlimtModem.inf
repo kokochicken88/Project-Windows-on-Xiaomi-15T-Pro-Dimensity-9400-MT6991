@@ -1,0 +1,62 @@
+; SPDX-License-Identifier: GPL-2.0-only
+; Copyright (c) 2026 Ko_KO_CHICKEN
+;
+; KlimtModem.inf v0.9 - Xiaomi 15T Pro "klimt" (MT6991) cellular modem as a Windows network adapter (NDIS 6.30 miniport)
+; Root-enumerated (Root\KlimtModemNet); KlimtMdProbeDxe v0.46 in UEFI prepares the modem.
+;
+[Version]
+Signature   = "$WINDOWS NT$"
+Class       = Net
+ClassGuid   = {4d36e972-e325-11ce-bfc1-08002be10318}
+Provider    = %ProviderName%
+CatalogFile = klimtmodem.cat
+DriverVer   = 01/01/2027,0.9.0.0
+PnpLockdown = 1
+
+[DestinationDirs]
+DefaultDestDir = 13
+
+[SourceDisksNames]
+1 = %DiskName%,,,""
+
+[SourceDisksFiles]
+KlimtModem.sys = 1
+
+[Manufacturer]
+%ProviderName% = Klimt,NTarm64.10.0...19041
+
+[Klimt.NTarm64.10.0...19041]
+%DeviceDesc% = KlimtModem_Inst, Root\KlimtModemNet
+
+[KlimtModem_Inst.NT]
+Characteristics    = 0x1        ; NCF_VIRTUAL
+*IfType            = 6          ; IF_TYPE_ETHERNET_CSMACD
+*MediaType         = 0          ; NdisMedium802_3
+*PhysicalMediaType = 0          ; NdisPhysicalMediumUnspecified
+CopyFiles          = KlimtModem_CopyFiles
+AddReg             = KlimtModem_Net_AddReg
+
+[KlimtModem_Net_AddReg]
+HKR, Ndi,            Service,    0, "KlimtModem"
+HKR, Ndi\Interfaces, UpperRange, 0, "ndis5"
+HKR, Ndi\Interfaces, LowerRange, 0, "ethernet"
+
+[KlimtModem_CopyFiles]
+KlimtModem.sys
+
+[KlimtModem_Inst.NT.Services]
+AddService = KlimtModem,0x00000002,KlimtModem_Service
+
+[KlimtModem_Service]
+DisplayName   = %ServiceDesc%
+ServiceType   = 1
+StartType     = 3
+ErrorControl  = 1
+ServiceBinary = %13%\KlimtModem.sys
+LoadOrderGroup = NDIS
+
+[Strings]
+ProviderName = "klimt WoA"
+DiskName     = "KlimtModem Installation Disk"
+DeviceDesc   = "klimt 4G Modem Network Adapter (MT6991)"
+ServiceDesc  = "klimt Cellular Modem Driver"

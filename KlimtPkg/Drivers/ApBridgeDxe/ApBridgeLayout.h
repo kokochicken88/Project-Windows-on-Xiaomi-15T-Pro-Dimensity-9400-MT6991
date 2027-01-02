@@ -37,6 +37,7 @@
 #define P_T_EBS              0x060         // u64 counter at ExitBootServices, 0 = not reached
 #define P_WARMUP             0x068         // u64 ticks to keep a core busy before its clock is measured
 #define P_EXPECT             0x070         // u32 secondary cores that are offered to the operating system
+#define P_METER              0x074         // u32 1 = measure the clock with the cycle counter (only for MeasureClock)
 #define P_POLL               0x078         // u64 ticks between two questions to PSCI
 #define P_TABLE              0x200         // APB_MAX_CORES x u64 affinity (MPIDR & 0xFF00FFFFFF)
 

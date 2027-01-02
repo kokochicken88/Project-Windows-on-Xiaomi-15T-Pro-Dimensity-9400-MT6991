@@ -16,14 +16,15 @@ ARM64 kernel drivers for Windows 11 on the Xiaomi 15T Pro (`klimt`). They depend
 | KlimtBat v0.1 | Battery level and state; only reads the gauge | On the phone |
 | KlimtAudio v0.1 | Speakers (capped at -6 dBFS) and microphones | On the phone |
 | KlimtCam v0.4 | Kernel part for the four cameras: raw frames through IOCTLs. No app, and Windows does not see a camera yet | On the phone |
-| [KlimtGpu v0.9.0](KlimtGpu/README.md) | Arm Mali-G925 GPU: Vulkan through [PanVK](PanVK/README.md), clock control, hardware video decoder. It does not drive the screen | On the phone, see its [own guide](KlimtGpu/README.md#install) |
+| [KlimtGpu v0.9.1](KlimtGpu/README.md) | Arm Mali-G925 GPU: Vulkan through [PanVK](PanVK/README.md), clock control, hardware video decoder. It does not drive the screen | On the phone, see its [own guide](KlimtGpu/README.md#install) |
+| [KlimtModem v0.9](KlimtModem/README.md) | 4G data as a network adapter, and text messages. No calls | On the phone, see its [own guide](KlimtModem/README.md#install) |
 
 The Wi-Fi driver is in the [MS-PL repository](https://github.com/kokochicken88/Project-Windows-on-Xiaomi-15T-Pro-Dimensity-9400-MT6991-MS-PL), because its license cannot be combined with the GPL.
 
 ## Limits
 
 - **KlimtUfs only writes if the partition table is exactly the one `windows-install` creates** on the 256 GB model. With any other layout the disk stays read-only. With the right one, it also writes a 4 KB test block into the unused gap behind the Windows partition at every start. The layout constants are at the top of `KlimtUfs_v0_7.c`.
-- KlimtUsbC v0.3 is v0.1 plus a lock it shares with the other drivers on the same PMIC channel. v0.1 is the version that ran on the phone; v0.3 has only been compiled so far.
+- KlimtUsbC v0.3 is v0.1 plus a lock it shares with the other drivers on the same PMIC channel. Keyboard, mouse and USB sticks work with it on the phone.
 - With KlimtSptFix running, the phone no longer resets itself after a hard hang. Hold the power button.
 - The speaker amplifiers run without the temperature protection Android gives them. Do not raise the -6 dBFS limit of KlimtAudio.
 - The drivers are test-signed, so Windows must run with test signing on. The PE stick turns it on.
@@ -232,14 +233,15 @@ Most drivers have a `Mode` value under `HKLM\SYSTEM\CurrentControlSet\Services\<
 | KlimtBat v0.1 | 電池電量與狀態，對電量計只讀不寫 | 在手機上 |
 | KlimtAudio v0.1 | 喇叭（上限 -6 dBFS）與麥克風 | 在手機上 |
 | KlimtCam v0.4 | 四顆相機的核心驅動：透過 IOCTL 取得 RAW 畫面。沒有附程式，Windows 目前也看不到相機 | 在手機上 |
-| [KlimtGpu v0.9.0](KlimtGpu/README.md#繁體中文) | Arm Mali-G925 GPU：透過 [PanVK](PanVK/README.md#繁體中文) 提供 Vulkan、調整時脈、影片硬體解碼。不負責螢幕輸出 | 在手機上，見 [GPU 說明](KlimtGpu/README.md#安裝) |
+| [KlimtGpu v0.9.1](KlimtGpu/README.md#繁體中文) | Arm Mali-G925 GPU：透過 [PanVK](PanVK/README.md#繁體中文) 提供 Vulkan、調整時脈、影片硬體解碼。不負責螢幕輸出 | 在手機上，見 [GPU 說明](KlimtGpu/README.md#安裝) |
+| [KlimtModem v0.9](KlimtModem/README.md#繁體中文) | 4G 上網（以網路卡的形式出現）和收發簡訊。不能通話 | 在手機上，見 [4G 說明](KlimtModem/README.md#安裝) |
 
 Wi-Fi 驅動放在 [MS-PL 倉庫](https://github.com/kokochicken88/Project-Windows-on-Xiaomi-15T-Pro-Dimensity-9400-MT6991-MS-PL#繁體中文)，因為它的授權不能和 GPL 合在一起。
 
 ### 限制
 
 - **只有分割表和 `windows-install` 在 256 GB 機型上建出來的完全相同時，KlimtUfs 才會寫入。** 其他配置下磁碟是唯讀的。配置正確時，它每次啟動還會在 Windows 分割區後面沒用到的空隙寫入一個 4 KB 的測試區塊。配置常數在 `KlimtUfs_v0_7.c` 開頭。
-- KlimtUsbC v0.3 是 v0.1 加上一個鎖，和使用同一個 PMIC 通道的其他驅動共用。在手機上跑過的是 v0.1；v0.3 目前只編譯過。
+- KlimtUsbC v0.3 是 v0.1 加上一個鎖，和使用同一個 PMIC 通道的其他驅動共用。在手機上可以使用鍵盤、滑鼠和隨身碟。
 - KlimtSptFix 執行時，手機完全當掉後不會再自己重置，要長按電源鍵。
 - 喇叭功放在這裡沒有 Android 那套溫度保護，不要調高 KlimtAudio 的 -6 dBFS 上限。
 - 驅動是測試簽章，Windows 必須開啟測試簽章模式；PE 隨身碟會幫你打開。

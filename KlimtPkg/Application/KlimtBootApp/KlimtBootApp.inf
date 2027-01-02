@@ -2,14 +2,14 @@
 #  Copyright (c) 2026 Ko_KO_CHICKEN
 #  SPDX-License-Identifier: GPL-2.0-only
 #
-#  KlimtBootApp v0.9 —— pIMP Boot Menu（含多核心、喇叭／麥克風測試頁） / Setup（藍底白字 Legacy BIOS 風）＋ v0.5 的 USB／UFS 開機。
+#  KlimtBootApp v0.10 —— pIMP Boot Menu（含多核心、喇叭／麥克風測試頁） / Setup（藍底白字 Legacy BIOS 風）＋ v0.5 的 USB／UFS 開機。
 ##
 [Defines]
   INF_VERSION                    = 0x00010005
   BASE_NAME                      = KlimtBootApp
   FILE_GUID                      = 3A029327-CFE8-4961-B837-9A371F37A9C1
   MODULE_TYPE                    = UEFI_APPLICATION
-  VERSION_STRING                 = 0.9
+  VERSION_STRING                 = 0.10
   ENTRY_POINT                    = KlimtBootAppMain
 
 [Sources]

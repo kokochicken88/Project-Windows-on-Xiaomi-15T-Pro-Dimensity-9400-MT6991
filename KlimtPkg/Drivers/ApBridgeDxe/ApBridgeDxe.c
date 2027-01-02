@@ -56,6 +56,7 @@
 #define AP_BRIDGE_REST_US     1000
 #endif
 #define APB_MEASURE_US        500
+#define APB_CLOCK_US          5000          // ApBridgeMeasureClock: the same, for an exact value
 #define APB_WARMUP_US         30000         // second chance for a core that measured slow: its clock may still be ramping up
 #define APB_SETTLE_US         20
 #define APB_MIN_FIRST_NS      5000          // self test: smallest acceptable margin of the race
@@ -1328,6 +1329,88 @@ ApBridgePrepare (
   return Status;
 }
 
+/**
+  The clock of one core, see ApBridge.h. Like the self test: start it, let it measure itself, wait until it is off.
+**/
+STATIC
+EFI_STATUS
+EFIAPI
+ApBridgeMeasureClock (
+  IN  AP_BRIDGE_PROTOCOL  *This,
+  IN  UINT64              Mpidr,
+  IN  UINT32              WarmupUs,
+  OUT UINT32              *Mhz
+  )
+{
+  EFI_TPL           OldTpl;
+  EFI_STATUS        Status;
+  UINT32            i;
+  UINT64            Called;
+  UINT64            Arrived;
+  volatile UINT64   *R;
+
+  if ((Mhz == NULL) || (WarmupUs > APB_START_TIMEOUT_US / 2)) {
+    return EFI_INVALID_PARAMETER;
+  }
+
+  *Mhz = 0;
+  if (!GetMemory (TRUE)) {
+    return EFI_OUT_OF_RESOURCES;
+  }
+
+  mReport.Text = NULL;
+  mReport.Why  = NULL;
+  Status       = FindRam ();
+  if (EFI_ERROR (Status)) {
+    return Status;
+  }
+
+  OldTpl = gBS->RaiseTPL (TPL_NOTIFY);
+  Status = StopWatcher ();
+  if (!EFI_ERROR (Status)) {
+    mReport.Mode = ApModeOff;
+    Status       = ReadTables ();
+  }
+
+  if (EFI_ERROR (Status)) {
+    gBS->RestoreTPL (OldTpl);
+    return Status;
+  }
+
+  SingleCore (NULL);                                  // the cores have to be prepared again after this
+  for (i = 0; (i < mReport.Cores) && (mReport.Core[i].Mpidr != Mpidr); i++) {
+  }
+
+  if ((i == mReport.Cores) || (i == mBoot)) {
+    Status = EFI_NOT_FOUND;
+  } else if (((Psci (PSCI_VERSION, 0, 0, 0) & 0xFFFFFFFF) >= 0x80000000ULL) ||
+             ((INT32)Psci (PSCI_AFFINITY_INFO64, Mpidr, 0, 0) != PSCI_OFF))
+  {
+    Status = EFI_NOT_READY;
+  } else {
+    CopyMem ((VOID *)(UINTN)mBlock, ApBridgeCode, (UINTN)(ApBridgeCodeEnd - ApBridgeCode));
+    ResetBlock (mBoot, 0, 0);
+    InvalidateInstructionCacheRange ((VOID *)(UINTN)mBlock, APB_OFF_PARAM);
+    mStage             = 'M';
+    *Par32 (P_METER)   = 1;
+    *Par64 (P_WARMUP)  = Ticks (WarmupUs);
+    *Par64 (P_MEASURE) = Ticks (APB_CLOCK_US);
+    Sync ((UINTN)mBlock + APB_OFF_PARAM, 0x80);
+    Status = EFI_DEVICE_ERROR;
+    if (StartAndWait (i, CodeAddress (ApBridgeProbe), 0, &Called, &Arrived) == ApCoreGood) {
+      R = Record (R_REPORT, i);
+      if (R[RR_TICKS / 8] != 0) {
+        *Mhz   = (UINT32)DivU64x32 (DivU64x64Remainder (MultU64x64 (R[RR_ADDS / 8], mFreq), R[RR_TICKS / 8], NULL), 1000000);
+        Status = EFI_SUCCESS;
+      }
+    }
+  }
+
+  mReport.Text = "not prepared";
+  gBS->RestoreTPL (OldTpl);
+  return Status;
+}
+
 STATIC
 CONST AP_BRIDGE_REPORT *
 EFIAPI
@@ -1342,7 +1425,8 @@ ApBridgeGetReport (
 STATIC AP_BRIDGE_PROTOCOL  mProtocol = {
   AP_BRIDGE_PROTOCOL_REVISION,
   ApBridgePrepare,
-  ApBridgeGetReport
+  ApBridgeGetReport,
+  ApBridgeMeasureClock
 };
 
 // ------------------------------------------------------------------------------------------------- entry, hand-over
