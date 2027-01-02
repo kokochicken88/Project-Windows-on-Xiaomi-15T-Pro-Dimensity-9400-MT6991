@@ -1,0 +1,413 @@
+SPDX-License-Identifier: MIT
+Copyright (c) 2026 Ko_KO_CHICKEN
+Changes to Mesa 26.3.1, which is under the MIT license; the copyright holders are named in the Mesa files.
+diff a/src/panfrost/lib/kmod/meson.build
+--- a/src/panfrost/lib/kmod/meson.build	2026-11-18 23:56:09.000000000 +0800
++++ b/src/panfrost/lib/kmod/meson.build	2026-12-03 18:27:20.398989971 +0800
+@@ -6,9 +6,12 @@
+ libpankmod_lib_inc = []
+ libpankmod_lib_code = [
+   'pan_kmod.c',
+-  'panfrost_kmod.c',
+   'panthor_kmod.c',
+ ]
++if host_machine.system() != 'windows'
++  # Windows (kgdrm / KlimtGpu): only the panthor uAPI is emulated
++  libpankmod_lib_code += 'panfrost_kmod.c'
++endif
+ 
+ if with_panfrost_vdrm
+   libpankmod_lib_inc += [inc_virtio_gpu, inc_virtio_vdrm, include_directories('virtio')]
+diff a/src/panfrost/lib/kmod/pan_kmod.c
+--- a/src/panfrost/lib/kmod/pan_kmod.c	2026-11-18 23:56:09.000000000 +0800
++++ b/src/panfrost/lib/kmod/pan_kmod.c	2026-12-03 18:21:30.996941820 +0800
+@@ -23,10 +23,12 @@
+    const char *name;
+    const struct pan_kmod_ops *ops;
+ } backends[] = {
++#ifndef _WIN32   /* Windows (kgdrm / KlimtGpu): only the panthor uAPI is emulated */
+    {
+       "panfrost",
+       &panfrost_kmod_ops,
+    },
++#endif
+    {
+       "panthor",
+       &panthor_kmod_ops,
+diff a/src/panfrost/lib/kmod/pan_kmod_backend.h
+--- a/src/panfrost/lib/kmod/pan_kmod_backend.h	2026-11-18 23:56:09.000000000 +0800
++++ b/src/panfrost/lib/kmod/pan_kmod_backend.h	2026-12-03 18:21:30.997265637 +0800
+@@ -125,8 +125,13 @@
+ static inline void
+ pan_kmod_dev_cleanup(struct pan_kmod_dev *dev)
+ {
+-   if (dev->flags & PAN_KMOD_DEV_FLAG_OWNS_FD)
++   if (dev->flags & PAN_KMOD_DEV_FLAG_OWNS_FD) {
++#ifdef _WIN32
++      kgdrm_close(dev->fd);
++#else
+       close(dev->fd);
++#endif
++   }
+ 
+    util_dynarray_fini(&dev->pending_bo_syncs.array);
+    util_sparse_array_finish(&dev->handle_to_bo.array);
+diff a/src/panfrost/lib/kmod/panthor_kmod.c
+--- a/src/panfrost/lib/kmod/panthor_kmod.c	2026-11-18 23:56:09.000000000 +0800
++++ b/src/panfrost/lib/kmod/panthor_kmod.c	2026-12-03 18:21:30.998924001 +0800
+@@ -25,6 +25,12 @@
+ #include "drm-uapi/panthor_drm.h"
+ 
+ #include "pan_kmod_backend.h"
++
++#ifdef _WIN32
++/* Windows (kgdrm / KlimtGpu v0.7): panthor uAPI emulated over D3DKMT, 4 KB pages. */
++#include "kgdrm.h"
++#define getpagesize() 4096
++#endif
+ #include "pan_props.h"
+ 
+ /* Maximum kmod BO label length, including NUL-terminator */
+@@ -338,7 +344,12 @@
+    assert(!ret);
+ 
+    ret = pan_kmod_dev_init(&panthor_dev->base, fd, flags, &drv_info, allocator,
+-                           &panthor_kmod_ops, util_sync_provider_drm(fd));
++                           &panthor_kmod_ops,
++#ifdef _WIN32
++                           kgdrm_sync_provider(fd));
++#else
++                           util_sync_provider_drm(fd));
++#endif
+    if (ret)
+       goto err_free_dev;
+ 
+@@ -369,6 +380,15 @@
+       container_of(dev, struct panthor_kmod_dev, base);
+    uint8_t va_bits = MMU_FEATURES_VA_BITS(panthor_dev->props.gpu.mmu_features);
+ 
++#ifdef _WIN32
++   /* dxgkrnl owns the process GPU VA space: use the range kgdrm reserved for this file. */
++   {
++      uint64_t start = 0, size = 0;
++      if (kgdrm_user_va_range(dev->fd, &start, &size) == 0)
++         return (struct pan_kmod_va_range){ .start = start, .size = size };
++   }
++#endif
++
+    /* If we have less than 32-bit VA space it starts to be tricky, so let's
+     * assume we always have at least that.
+     */
+diff a/src/panfrost/vulkan/meson.build
+--- a/src/panfrost/vulkan/meson.build	2026-11-18 23:56:09.000000000 +0800
++++ b/src/panfrost/vulkan/meson.build	2026-12-03 18:46:02.428193393 +0800
+@@ -206,6 +206,8 @@
+ libvulkan_panfrost = shared_library(
+   'vulkan_panfrost',
+   [libpanvk_files, panvk_entrypoints, panvk_tracepoints, panvk_drirc],
++  # Windows (KlimtGpu): PUBLIC is empty on _WIN32, the ICD entry points are exported by the .def
++  vs_module_defs : vulkan_api_def,
+   include_directories : [
+     inc_include,
+     inc_src,
+diff a/src/panfrost/vulkan/panvk_instance.c
+--- a/src/panfrost/vulkan/panvk_instance.c	2026-11-18 23:56:09.000000000 +0800
++++ b/src/panfrost/vulkan/panvk_instance.c	2026-12-03 18:26:53.876913835 +0800
+@@ -125,6 +125,9 @@
+ #ifdef VK_USE_PLATFORM_XLIB_XRANDR_EXT
+    .EXT_acquire_xlib_display = true,
+ #endif
++#ifdef VK_USE_PLATFORM_WIN32_KHR
++   .KHR_win32_surface = true,
++#endif
+    .EXT_debug_report = true,
+    .EXT_debug_utils = true,
+ #ifndef VK_USE_PLATFORM_WIN32_KHR
+@@ -156,6 +159,32 @@
+    return VK_SUCCESS;
+ }
+ 
++#ifdef _WIN32
++/* Windows (KlimtGpu v0.7 + kgdrm): no DRM device enumeration in the runtime; kgdrm exposes one
++ * platform device when a KlimtGpu adapter with its GPU runtime up exists. */
++static VkResult
++panvk_enumerate_win32(struct vk_instance *vk_instance)
++{
++   drmDevicePtr devs[1] = { NULL };
++   int n = drmGetDevices2(0, devs, 1);
++
++   if (n < 1)
++      return VK_SUCCESS;
++
++   struct vk_physical_device *pdevice;
++   VkResult result = panvk_physical_device_try_create(vk_instance, devs[0], &pdevice);
++   drmFreeDevices(devs, n);
++
++   if (result == VK_ERROR_INCOMPATIBLE_DRIVER)
++      return VK_SUCCESS;
++   if (result != VK_SUCCESS)
++      return result;
++
++   list_addtail(&pdevice->link, &vk_instance->physical_devices.list);
++   return VK_SUCCESS;
++}
++#endif
++
+ static void
+ panvk_destroy_physical_device(struct vk_physical_device *device)
+ {
+@@ -215,6 +244,7 @@
+    panvk_debug_init();
+    pan_trace_init();
+ 
++#if HAVE_BUILD_ID
+    const struct build_id_note *note =
+       build_id_find_nhdr_for_addr(panvk_CreateInstance);
+    if (!note) {
+@@ -227,6 +257,7 @@
+       return panvk_errorf(NULL, VK_ERROR_INITIALIZATION_FAILED,
+                           "build-id too short.  It needs to be a SHA");
+    }
++#endif
+ 
+    pAllocator = pAllocator ?: vk_default_allocator();
+    instance = vk_zalloc(pAllocator, sizeof(*instance), 8,
+@@ -257,6 +288,9 @@
+ 
+    instance->vk.physical_devices.try_create_for_drm =
+       panvk_physical_device_try_create;
++#ifdef _WIN32
++   instance->vk.physical_devices.enumerate = panvk_enumerate_win32;
++#endif
+    instance->vk.physical_devices.destroy = panvk_destroy_physical_device;
+ 
+    if (PANVK_DEBUG(STARTUP))
+@@ -265,7 +299,18 @@
+    VG(VALGRIND_CREATE_MEMPOOL(instance, 0, false));
+ 
+    STATIC_ASSERT(sizeof(instance->driver_build_sha) == BLAKE3_KEY_LEN);
++#if HAVE_BUILD_ID
+    copy_build_id_to_sha1(instance->driver_build_sha, note);
++#else
++   /* No ELF build-id (Windows PE): hash the version string instead.  Pipeline caches are then only
++    * invalidated by a version bump - acceptable for the KlimtGpu bring-up builds. */
++   {
++      static const char id[] = "panvk-klimtgpu-win " PACKAGE_VERSION;
++      blake3_hash h;
++      _mesa_blake3_compute(id, sizeof(id) - 1, h);
++      memcpy(instance->driver_build_sha, h, sizeof(instance->driver_build_sha));
++   }
++#endif
+ 
+    *pInstance = panvk_instance_to_handle(instance);
+ 
+diff a/src/panfrost/vulkan/panvk_instance.h
+--- a/src/panfrost/vulkan/panvk_instance.h	2026-11-18 23:56:09.000000000 +0800
++++ b/src/panfrost/vulkan/panvk_instance.h	2026-12-03 18:26:53.875538288 +0800
+@@ -42,7 +42,8 @@
+ #if defined(VK_USE_PLATFORM_WAYLAND_KHR) || \
+     defined(VK_USE_PLATFORM_XCB_KHR) || \
+     defined(VK_USE_PLATFORM_XLIB_KHR) || \
+-    defined(VK_USE_PLATFORM_DISPLAY_KHR)
++    defined(VK_USE_PLATFORM_DISPLAY_KHR) || \
++    defined(VK_USE_PLATFORM_WIN32_KHR)
+ #define PANVK_USE_WSI_PLATFORM
+ #endif
+ 
+diff a/src/panfrost/vulkan/panvk_physical_device.c
+--- a/src/panfrost/vulkan/panvk_physical_device.c	2026-11-18 23:56:09.000000000 +0800
++++ b/src/panfrost/vulkan/panvk_physical_device.c	2026-12-03 18:21:31.000193443 +0800
+@@ -77,7 +77,11 @@
+                 const struct panvk_instance *instance, drmDevicePtr drm_device)
+ {
+    const char *path = drm_device->nodes[DRM_NODE_RENDER];
++#ifdef _WIN32
++   int fd = kgdrm_open(path);   /* KlimtGpu v0.7 through kgdrm (panthor uAPI over D3DKMT) */
++#else
+    int fd = open(path, O_RDWR | O_CLOEXEC);
++#endif
+    if (fd < 0) {
+       return panvk_errorf(instance, VK_ERROR_INCOMPATIBLE_DRIVER,
+                           "failed to open device '%s'", path);
+@@ -90,7 +94,11 @@
+ 
+    device->kmod.dev = pan_kmod_dev_create(fd, flags, &instance->kmod.allocator);
+    if (!device->kmod.dev) {
++#ifdef _WIN32
++      kgdrm_close(fd);
++#else
+       close(fd);
++#endif
+ 
+       if (errno != -ENOMEM)
+          return VK_ERROR_INCOMPATIBLE_DRIVER;
+@@ -110,6 +118,12 @@
+                    const struct panvk_instance *instance,
+                    drmDevicePtr drm_device)
+ {
++#ifdef _WIN32
++   /* no device nodes on Windows: one KlimtGpu render "node" */
++   device->drm.render_rdev = 0;
++   device->drm.primary_rdev = 0;
++   return VK_SUCCESS;
++#endif
+    struct stat st;
+ 
+    if (stat(drm_device->nodes[DRM_NODE_RENDER], &st)) {
+diff a/src/panfrost/vulkan/panvk_vX_device.c
+--- a/src/panfrost/vulkan/panvk_vX_device.c	2026-11-18 23:56:09.000000000 +0800
++++ b/src/panfrost/vulkan/panvk_vX_device.c	2026-12-03 18:21:55.956804991 +0800
+@@ -514,7 +514,11 @@
+       .priv = &device->vk.alloc,
+    };
+    device->kmod.dev = pan_kmod_dev_create(
++#ifdef _WIN32
++      kgdrm_dup(physical_device->kmod.dev->fd),
++#else
+       os_dupfd_cloexec(physical_device->kmod.dev->fd),
++#endif
+       physical_device->kmod.dev->flags, &device->kmod.allocator);
+ 
+    if (!device->kmod.dev) {
+diff a/src/panfrost/vulkan/panvk_vX_physical_device.c
+--- a/src/panfrost/vulkan/panvk_vX_physical_device.c	2026-11-18 23:56:09.000000000 +0800
++++ b/src/panfrost/vulkan/panvk_vX_physical_device.c	2026-12-03 18:27:06.942401974 +0800
+@@ -251,6 +251,18 @@
+       .ARM_scheduling_controls = true,
+       .ARM_rasterization_order_attachment_access = PAN_ARCH >= 10,
+    };
++
++#ifdef _WIN32
++   /* Windows (kgdrm / KlimtGpu): no dma-buf, sync_file, DRM nodes or placed CPU mappings. */
++   ext->KHR_external_fence_fd = false;
++   ext->KHR_external_memory_fd = false;
++   ext->KHR_external_semaphore_fd = false;
++   ext->EXT_external_memory_dma_buf = false;
++   ext->EXT_image_drm_format_modifier = false;
++   ext->EXT_map_memory_placed = false;
++   ext->EXT_physical_device_drm = false;
++   ext->EXT_queue_family_foreign = false;
++#endif
+ }
+ 
+ static bool
+diff a/src/util/libsync.h
+--- a/src/util/libsync.h	2026-11-18 23:56:09.000000000 +0800
++++ b/src/util/libsync.h	2026-12-03 18:21:09.634078920 +0800
+@@ -47,7 +47,14 @@
+ extern "C" {
+ #endif
+ 
+-#if DETECT_OS_ANDROID
++#if defined(_WIN32)
++/* Windows (kgdrm / KlimtGpu): there are no sync_file fds; every helper reports "not supported". */
++struct sync_file_info;
++static inline int sync_wait(int fd, int timeout) { (void)fd; (void)timeout; errno = ENOSYS; return -1; }
++static inline int sync_merge(const char *name, int fd1, int fd2)
++{ (void)name; (void)fd1; (void)fd2; errno = ENOSYS; return -1; }
++static inline bool sync_valid_fd(int fd) { (void)fd; return false; }
++#elif DETECT_OS_ANDROID
+ /* On Android, rely on the system's libsync instead of rolling our own
+  * sync_wait() and sync_merge().  This gives us compatibility with pre-4.7
+  * Android kernels.
+diff a/src/util/meson.build
+--- a/src/util/meson.build	2026-11-18 23:56:09.000000000 +0800
++++ b/src/util/meson.build	2026-12-03 18:27:20.398575787 +0800
+@@ -316,7 +316,7 @@
+   idep_mesautilformat,
+ ]
+ 
+-if dep_libdrm.found()
++if dep_libdrm.found() and host_machine.system() != 'windows'
+   files_mesa_util += files('u_sync_provider.c', 'u_sync_provider.h')
+   deps_for_libmesa_util += dep_libdrm
+ endif
+diff a/src/util/os_mman.h
+--- a/src/util/os_mman.h	2026-11-18 23:56:09.000000000 +0800
++++ b/src/util/os_mman.h	2026-12-03 18:21:09.633428783 +0800
+@@ -40,8 +40,8 @@
+ 
+ #include "util/detect_os.h"
+ 
+-#if DETECT_OS_POSIX
+-#  include <sys/mman.h>
++#if DETECT_OS_POSIX || defined(HAVE_KGDRM)
++#  include <sys/mman.h>   /* HAVE_KGDRM: Windows, kgdrm compat mmap over D3DKMT Lock2 */
+ #else
+ #  error Unsupported OS
+ #endif
+diff a/src/vulkan/runtime/vk_image.c
+--- a/src/vulkan/runtime/vk_image.c	2026-11-18 23:56:09.000000000 +0800
++++ b/src/vulkan/runtime/vk_image.c	2026-12-03 18:24:11.515433191 +0800
+@@ -23,7 +23,7 @@
+ 
+ #include "vk_image.h"
+ 
+-#if DETECT_OS_LINUX || DETECT_OS_BSD
++#if DETECT_OS_LINUX || DETECT_OS_BSD || defined(HAVE_KGDRM)
+ #include <drm-uapi/drm_fourcc.h>
+ #endif
+ 
+@@ -111,7 +111,7 @@
+       vk_find_struct_const(pCreateInfo->pNext, WSI_IMAGE_CREATE_INFO_MESA);
+    image->wsi_legacy_scanout = wsi_info && wsi_info->scanout;
+ 
+-#if DETECT_OS_LINUX || DETECT_OS_BSD
++#if DETECT_OS_LINUX || DETECT_OS_BSD || defined(HAVE_KGDRM)
+    image->drm_format_mod = ((1ULL << 56) - 1) /* DRM_FORMAT_MOD_INVALID */;
+ #endif
+ 
+@@ -196,7 +196,7 @@
+    vk_object_free(device, alloc, image);
+ }
+ 
+-#if DETECT_OS_LINUX || DETECT_OS_BSD
++#if DETECT_OS_LINUX || DETECT_OS_BSD || defined(HAVE_KGDRM)
+ VKAPI_ATTR VkResult VKAPI_CALL
+ vk_common_GetImageDrmFormatModifierPropertiesEXT(UNUSED VkDevice device,
+                                                  VkImage _image,
+diff a/src/vulkan/runtime/vk_image.h
+--- a/src/vulkan/runtime/vk_image.h	2026-11-18 23:56:09.000000000 +0800
++++ b/src/vulkan/runtime/vk_image.h	2026-12-03 18:24:11.516100963 +0800
+@@ -80,7 +80,7 @@
+    /* wsi_image_create_info::scanout */
+    bool wsi_legacy_scanout;
+ 
+-#if DETECT_OS_LINUX || DETECT_OS_BSD
++#if DETECT_OS_LINUX || DETECT_OS_BSD || defined(HAVE_KGDRM)
+    /* VK_EXT_drm_format_modifier
+     *
+     * Initialized by vk_image_create/init() to DRM_FORMAT_MOD_INVALID.  It's
+diff a/src/vulkan/wsi/meson.build
+--- a/src/vulkan/wsi/meson.build	2026-11-18 23:56:09.000000000 +0800
++++ b/src/vulkan/wsi/meson.build	2026-12-03 18:27:20.398838430 +0800
+@@ -5,7 +5,7 @@
+ links_vulkan_wsi = []
+ platform_deps = []
+ 
+-if dep_libdrm.found()
++if dep_libdrm.found() and not with_platform_windows
+   files_vulkan_wsi += files('wsi_common_drm.c')
+ endif
+ 
+--- a/meson.build	2026-11-18 23:56:09.000000000 +0800
++++ b/meson.build	2026-12-03 18:27:20.398257536 +0800
+@@ -811,12 +811,17 @@
+       'amdgpu' : _libdrm_checks['amdgpu']['enabled'].to_string('enabled', 'disabled'),
+     },
+   )
++elif host_machine.system() == 'windows' and with_panfrost_vk
++  # pIMP / KlimtGpu: PanVK on Windows.  "libdrm" is kgdrm (panthor uAPI emulated over D3DKMT), found
++  # through its libdrm.pc; its Cflags carry -DHAVE_KGDRM and the compat include directory.  HAVE_LIBDRM
++  # stays undefined: the DRM/dma-buf paths of the WSI and the runtime are not built.
++  dep_libdrm = dependency('libdrm', required : true)
+ else
+   # We should prevent libdrm from being available when the target doesn't have it to avoid transitive
+   # dependencies (such as vk-runtime) linking to it
+   dep_libdrm = null_dep
+ endif
+-if dep_libdrm.found()
++if dep_libdrm.found() and host_machine.system() != 'windows'
+   pre_args += '-DHAVE_LIBDRM'
+   if with_dri_platform == 'drm' and with_dri
+     with_gallium_drisw_kms = true

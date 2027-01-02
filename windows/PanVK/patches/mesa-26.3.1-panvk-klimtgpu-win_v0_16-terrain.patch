@@ -1,0 +1,649 @@
+klimtgpu v0.16: indirect draws with a first instance (Minecraft 26.3+ draws its terrain like this)
+
+PanVK gives every draw of a multi-draw its own copy of the vertex descriptors and lets the GPU's
+command front end add firstInstance * stride to them, with a multiplication that walks the bits:
+about 250 instructions with 60 taken branches and 6 memory waits per draw.  With thousands of
+draws per frame that keeps the GPU busy no matter how small the picture is.
+- csf/panvk_vX_cmd_draw.c: way 1 = same result with shifts, 8 draws at a time (17 instructions,
+  1 branch, 1 wait per draw); way 2 = the hardware's instance offset, no copies at all.
+  kgdrm_instance_mode() picks; way 0 is the old code.
+- descriptor copies are built once and copied; the big buffers they live in are reused instead of
+  being created and destroyed every frame (panvk_mempool, panvk_cmd_pool)
+- two GPU timestamps per render pass and draw counters for kgdrm's performance log
+SPDX-License-Identifier: MIT
+
+diff --git a/src/panfrost/vulkan/csf/panvk_vX_cmd_buffer.c b/src/panfrost/vulkan/csf/panvk_vX_cmd_buffer.c
+index a7e2f72..af95f48 100644
+--- a/src/panfrost/vulkan/csf/panvk_vX_cmd_buffer.c
++++ b/src/panfrost/vulkan/csf/panvk_vX_cmd_buffer.c
+@@ -963,9 +963,10 @@ panvk_create_cmdbuf(struct vk_command_pool *vk_pool, VkCommandBufferLevel level,
+       .prealloc = false,
+       .owns_bos = true,
+       .needs_locking = false,
++      .pow2_big_bos = true,
+    };
+-   panvk_pool_init(&cmdbuf->desc_pool, device, &pool->desc_bo_pool, NULL,
+-                   &desc_pool_props);
++   panvk_pool_init(&cmdbuf->desc_pool, device, &pool->desc_bo_pool,
++                   &pool->desc_big_bo_pool, &desc_pool_props);
+ 
+    struct panvk_pool_properties tls_pool_props = {
+       .create_flags =
+diff --git a/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c b/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c
+index b297a09..32c1983 100644
+--- a/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c
++++ b/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c
+@@ -53,6 +53,13 @@
+ #include "vk_render_pass.h"
+ #include "poly/geometry.h"
+ 
++#ifdef HAVE_KGDRM
++#include "kgdrm.h"    /* kgdrm_instance_mode() */
++#include "kgperf.h"   /* per-second performance log */
++#else
++#include "util/os_misc.h"
++#endif
++
+ static bool
+ render_needs_zs_crc_ext(struct panvk_cmd_buffer *cmdbuf)
+ {
+@@ -267,6 +274,93 @@ prepare_vi(struct panvk_cmd_buffer *cmdbuf)
+    }
+ }
+ 
++/* klimtgpu v0.16: for the performance log, two GPU timestamps per render pass:
++ * when the vertex/tiler stream starts it (here), and when all its geometry is
++ * binned (flush_tiling()).  Slots of { start, binned } in a small ring. */
++static void
++gpu_time_begin(struct panvk_cmd_buffer *cmdbuf, bool resuming)
++{
++   struct panvk_device *dev = to_panvk_device(cmdbuf->vk.base.device);
++
++   cmdbuf->state.gfx.render.gpu_time = 0;
++   if (!dev->gpu_time.bo || resuming)
++      return;
++#ifdef HAVE_KGDRM
++   if (!kgperf_on)
++      return;
++   kgperf_add(KGP_PASS, 1);
++#endif
++
++   uint32_t slot =
++      (p_atomic_inc_return(&dev->gpu_time.next) - 1) % PANVK_GPU_TIME_SLOTS;
++   uint64_t addr = dev->gpu_time.bo->addr.dev + slot * 2 * sizeof(uint64_t);
++   struct cs_builder *b =
++      panvk_get_cs_builder(cmdbuf, PANVK_SUBQUEUE_VERTEX_TILER);
++   struct cs_index addr_reg = cs_scratch_reg64(b, 0);
++
++   cmdbuf->state.gfx.render.gpu_time = addr;
++   cs_move64_to(b, addr_reg, addr);
++   cs_store_state(b, addr_reg, 0, MALI_CS_STATE_TIMESTAMP, cs_now());
++}
++
++/* klimtgpu v0.16: how the first instance of an indirect draw reaches the
++ * attributes that advance per instance.
++ *   0  Mesa's way: every draw has its own copy of the vertex descriptors, and
++ *      the command stream multiplies firstInstance by the stride bit by bit
++ *      (31 rounds with a branch per attribute and draw)
++ *   1  the same copies, but the multiplication is a few shifts and the loads
++ *      and stores of several draws run together (default)
++ *   2  the hardware adds firstInstance itself (INSTANCE_OFFSET): no copies,
++ *      nothing to patch.  Used when the draw allows it, 1 otherwise.
++ */
++static unsigned
++instance_mode(void)
++{
++   static int mode = -1;
++
++   if (unlikely(mode < 0)) {
++#ifdef HAVE_KGDRM
++      int m = kgdrm_instance_mode();
++#else
++      const char *v = os_get_option("KGDRM_INSTANCE");
++      int m = v ? atoi(v) : 1;
++#endif
++      if (m < 0 || m > 2)
++         m = 1;
++      if (PAN_ARCH < 13)
++         m = 0;
++      mode = m;
++   }
++   return mode;
++}
++
++/* True if INSTANCE_OFFSET alone gives the right attributes for this draw.  The
++ * instance ID the shader sees is then absolute, which is what LD_ATTR needs,
++ * but not what NIR's instance_id means: shaders that build gl_InstanceIndex
++ * (they read base_instance) and attributes with a divisor stay on mode 1. */
++static bool
++use_hw_instance_offset(const struct panvk_cmd_buffer *cmdbuf)
++{
++   const struct vk_vertex_input_state *vi =
++      cmdbuf->vk.dynamic_graphics_state.vi;
++   const uint32_t attribs =
++      cmdbuf->state.gfx.vi.attribs_changing_on_base_instance;
++
++   if (instance_mode() != 2 || !attribs)
++      return false;
++
++   const struct panvk_shader_variant *vs =
++      panvk_shader_hw_variant(cmdbuf->state.gfx.vs.shader);
++   if (shader_uses_sysval(vs, graphics, vs.base_instance))
++      return false;
++
++   u_foreach_bit(i, attribs) {
++      if (vi->bindings[vi->attributes[i].binding].divisor != 1)
++         return false;
++   }
++   return true;
++}
++
+ static void
+ emit_vs_attrib(struct panvk_cmd_buffer *cmdbuf,
+                uint32_t attrib_idx, uint32_t vb_desc_offset,
+@@ -345,12 +439,19 @@ prepare_vs_driver_set(struct panvk_cmd_buffer *cmdbuf, uint32_t repeat_count)
+    struct pan_ptr driver_set = panvk_cmd_alloc_dev_mem(
+       cmdbuf, desc, repeat_count * desc_count * PANVK_DESCRIPTOR_SIZE,
+       PANVK_DESCRIPTOR_SIZE);
+-   struct panvk_opaque_desc *descs = driver_set.cpu;
++   struct panvk_opaque_desc *out = driver_set.cpu;
+ 
+    if (!driver_set.gpu)
+       return VK_ERROR_OUT_OF_DEVICE_MEMORY;
+ 
+-   for (uint32_t r = 0; r < repeat_count; r++) {
++   /* klimtgpu v0.16: all copies start out identical, so build one and copy it
++    * (the destination may be write-combined: never read from it). */
++   struct panvk_opaque_desc
++      one[MAX_VS_ATTRIBS + 1 + MAX_DYNAMIC_BUFFERS + MAX_VBS];
++   struct panvk_opaque_desc *descs = one;
++   assert(desc_count <= ARRAY_SIZE(one));
++
++   {
+       for (uint32_t i = 0; i < MAX_VS_ATTRIBS; i++) {
+          if (vi->attributes_valid & BITFIELD_BIT(i)) {
+             emit_vs_attrib(cmdbuf, i, vb_offset,
+@@ -389,9 +490,11 @@ prepare_vs_driver_set(struct panvk_cmd_buffer *cmdbuf, uint32_t repeat_count)
+          }
+       }
+ 
+-      descs += desc_count;
+    }
+ 
++   for (uint32_t r = 0; r < repeat_count; r++)
++      memcpy(&out[r * desc_count], one, desc_count * sizeof(one[0]));
++
+    vs_desc_state->driver_set.dev_addr = driver_set.gpu;
+    vs_desc_state->driver_set.size = desc_count * PANVK_DESCRIPTOR_SIZE;
+    gfx_state_set_dirty(cmdbuf, DESC_STATE);
+@@ -433,7 +536,8 @@ prepare_vs_desc(struct panvk_cmd_buffer *cmdbuf,
+        * at the draw info here.
+        */
+       assert(gfx_state_dirty(cmdbuf, BASE_INSTANCE));
+-      if (cmdbuf->state.gfx.vi.attribs_changing_on_base_instance)
++      if (cmdbuf->state.gfx.vi.attribs_changing_on_base_instance &&
++          !use_hw_instance_offset(cmdbuf))
+          cmdbuf->state.gfx.vs.desc_repeat_count = draw->indirect.draw_count;
+    }
+ 
+@@ -3186,6 +3290,156 @@ launch_draw(struct panvk_cmd_buffer *cmdbuf,
+    }
+ }
+ 
++#if PAN_ARCH >= 13
++/* dst = src * imm (mod 2^32), imm != 0.  dst, src and tmp must differ. */
++static void
++cs_umul_imm32(struct cs_builder *b, struct cs_index dst, struct cs_index src,
++              struct cs_index tmp, uint32_t imm)
++{
++   bool first = true;
++
++   assert(imm != 0);
++   u_foreach_bit(bit, imm) {
++      if (first) {
++         cs_lshift_imm32(b, dst, src, bit);
++         first = false;
++      } else {
++         cs_lshift_imm32(b, tmp, src, bit);
++         cs_add32(b, dst, dst, tmp);
++      }
++   }
++}
++
++#define PATCH_BATCH 8
++
++/* Patches the descriptors of the next `count` draws.  All loads are in flight
++ * together, so there is one wait per batch; the stores need none here. */
++static void
++patch_vs_attribs_batch(struct panvk_cmd_buffer *cmdbuf,
++                       const struct panvk_draw_info *draw,
++                       uint32_t patch_attribs, unsigned count,
++                       struct cs_index draw_params, struct cs_index vs_drv_set)
++{
++   const struct vk_dynamic_graphics_state *dyns =
++      &cmdbuf->vk.dynamic_graphics_state;
++   const struct vk_vertex_input_state *vi = dyns->vi;
++   const uint32_t set_size = cmdbuf->state.gfx.vs.desc.driver_set.size;
++   const unsigned first_instance_offset = draw->index.index_size ? 16 : 12;
++   struct cs_builder *b =
++      panvk_get_cs_builder(cmdbuf, PANVK_SUBQUEUE_VERTEX_TILER);
++   struct cs_index tmp = cs_scratch_reg32(b, 5);
++
++   assert(count > 0 && count <= PATCH_BATCH);
++
++   for (unsigned j = 0; j < count; j++) {
++      cs_load32_to(b, cs_scratch_reg32(b, 8 + j), draw_params,
++                   j * draw->indirect.stride + first_instance_offset);
++   }
++   cs_flush_loads(b);
++
++   uint32_t todo = patch_attribs;
++   while (todo) {
++      /* Attributes of one binding (or of bindings with the same stride) share
++       * the multiplication. */
++      const uint32_t stride =
++         dyns->vi_binding_strides[vi->attributes[ffs(todo) - 1].binding];
++
++      for (unsigned j = 0; j < count; j++) {
++         cs_umul_imm32(b, cs_scratch_reg32(b, 16 + j),
++                       cs_scratch_reg32(b, 8 + j), tmp, stride);
++      }
++
++      u_foreach_bit(i, todo) {
++         if (dyns->vi_binding_strides[vi->attributes[i].binding] != stride)
++            continue;
++         todo &= ~BITFIELD_BIT(i);
++
++         /* What emit_vs_attrib() put into the descriptor */
++         const uint32_t offset =
++            vi->attributes[i].offset +
++            cmdbuf->state.gfx.vi.base_instance * stride;
++
++         for (unsigned j = 0; j < count; j++) {
++            struct cs_index attrib_offset = cs_scratch_reg32(b, 24 + j);
++
++            cs_add_imm32(b, attrib_offset, cs_scratch_reg32(b, 16 + j), offset);
++            cs_store32(b, attrib_offset, vs_drv_set,
++                       j * set_size + pan_size(ATTRIBUTE) * i +
++                          (2 * sizeof(uint32_t)));
++         }
++      }
++   }
++
++   cs_add_imm64(b, draw_params, draw_params, count * draw->indirect.stride);
++   cs_add_imm64(b, vs_drv_set, vs_drv_set, count * set_size);
++}
++
++static void
++patch_vs_attribs_fast(struct panvk_cmd_buffer *cmdbuf,
++                      const struct panvk_draw_info *draw,
++                      uint32_t patch_attribs)
++{
++   const struct panvk_shader_desc_state *vs_desc_state =
++      &cmdbuf->state.gfx.vs.desc;
++   struct cs_builder *b =
++      panvk_get_cs_builder(cmdbuf, PANVK_SUBQUEUE_VERTEX_TILER);
++   struct cs_index draw_params = cs_scratch_reg64(b, 0);
++   struct cs_index vs_drv_set = cs_scratch_reg64(b, 2);
++   struct cs_index draw_count = cs_scratch_reg32(b, 4);
++   struct cs_index max_draw_count = cs_scratch_reg32(b, 5);
++
++   if (draw->indirect.count_buffer_dev_addr) {
++      /* The number of draws is only known to the GPU: one at a time. */
++      cs_move32_to(b, max_draw_count, draw->indirect.draw_count);
++      cs_move64_to(b, draw_params, draw->indirect.count_buffer_dev_addr);
++      cs_load32_to(b, draw_count, draw_params, 0);
++      cs_umin32(b, draw_count, draw_count, max_draw_count);
++
++      cs_move64_to(b, vs_drv_set, vs_desc_state->driver_set.dev_addr);
++      cs_move64_to(b, draw_params, draw->indirect.buffer_dev_addr);
++      cs_while(b, MALI_CS_CONDITION_GREATER, draw_count) {
++         patch_vs_attribs_batch(cmdbuf, draw, patch_attribs, 1, draw_params,
++                                vs_drv_set);
++         cs_add_imm32(b, draw_count, draw_count, -1);
++      }
++      cs_flush_stores(b);
++      return;
++   }
++
++   /* LOAD and STORE offsets are signed 16-bit numbers. */
++   unsigned batch = PATCH_BATCH;
++   while (batch > 1 &&
++          ((uint64_t)(batch - 1) * draw->indirect.stride + 16 > INT16_MAX ||
++           (uint64_t)batch * vs_desc_state->driver_set.size > INT16_MAX))
++      batch--;
++
++   const uint32_t loops = draw->indirect.draw_count / batch;
++   const uint32_t rest = draw->indirect.draw_count % batch;
++
++   cs_move64_to(b, vs_drv_set, vs_desc_state->driver_set.dev_addr);
++   cs_move64_to(b, draw_params, draw->indirect.buffer_dev_addr);
++
++   if (loops == 1) {
++      patch_vs_attribs_batch(cmdbuf, draw, patch_attribs, batch, draw_params,
++                             vs_drv_set);
++   } else if (loops > 1) {
++      cs_move32_to(b, draw_count, loops);
++      cs_while(b, MALI_CS_CONDITION_GREATER, draw_count) {
++         patch_vs_attribs_batch(cmdbuf, draw, patch_attribs, batch,
++                                draw_params, vs_drv_set);
++         cs_add_imm32(b, draw_count, draw_count, -1);
++      }
++   }
++   if (rest) {
++      patch_vs_attribs_batch(cmdbuf, draw, patch_attribs, rest, draw_params,
++                             vs_drv_set);
++   }
++
++   /* The draws read these descriptors. */
++   cs_flush_stores(b);
++}
++#endif
++
+ static void
+ patch_vs_attribs(struct panvk_cmd_buffer *cmdbuf,
+                  struct panvk_draw_info *draw)
+@@ -3196,6 +3450,18 @@ patch_vs_attribs(struct panvk_cmd_buffer *cmdbuf,
+    if (!patch_attribs)
+       return;
+ 
++   /* klimtgpu v0.16: nothing to patch when the hardware adds firstInstance */
++   if (use_hw_instance_offset(cmdbuf))
++      return;
++
++#if PAN_ARCH >= 13
++   if (instance_mode() != 0) {
++      assert(cmdbuf->state.gfx.vs.desc_repeat_count);
++      patch_vs_attribs_fast(cmdbuf, draw, patch_attribs);
++      return;
++   }
++#endif
++
+    /* We had better not have thought our descriptors were re-usable */
+    assert(cmdbuf->state.gfx.vs.desc_repeat_count);
+ 
+@@ -3299,6 +3565,7 @@ launch_indirect_draw(struct panvk_cmd_buffer *cmdbuf,
+    struct mali_primitive_flags_packed flags_override =
+       get_tiler_flags_override(draw);
+ 
++   const bool hw_instance_offset = use_hw_instance_offset(cmdbuf);
+    uint32_t vs_res_table_size =
+       panvk_shader_res_table_count(&cmdbuf->state.gfx.vs.desc) *
+       pan_size(RESOURCE);
+@@ -3380,9 +3647,13 @@ launch_indirect_draw(struct panvk_cmd_buffer *cmdbuf,
+        * intrinsic to load the absolute instance ID, we'd want to keep it
+        * zero-based to work around Mali's limitation on non-zero firstInstance
+        * when a instance divisor is used.
++       * klimtgpu v0.16: use_hw_instance_offset() is only true for draws that
++       * neither look at the instance ID nor use a divisor.
+        */
+-      cs_update_vt_ctx(b)
+-         cs_move32_to(b, cs_sr_reg32(b, IDVS, INSTANCE_OFFSET), 0);
++      if (!hw_instance_offset) {
++         cs_update_vt_ctx(b)
++            cs_move32_to(b, cs_sr_reg32(b, IDVS, INSTANCE_OFFSET), 0);
++      }
+ 
+       if (idvs_count > 1 || dynamic_idvs_count) {
+          if (dynamic_idvs_count) {
+@@ -3500,6 +3771,15 @@ panvk_cmd_draw(struct panvk_cmd_buffer *cmdbuf, struct panvk_draw_info draw)
+ 
+    update_prims_generated_query(cmdbuf, &draw);
+ 
++#ifdef HAVE_KGDRM
++   if (kgperf_on) {
++      if (draw.indirect.buffer_dev_addr)
++         kgperf_add(KGP_DRAWIND, draw.indirect.draw_count);
++      else
++         kgperf_add(KGP_DRAW, 1);
++   }
++#endif
++
+    if (draw.indirect.buffer_dev_addr)
+       launch_indirect_draw(cmdbuf, &draw);
+    else
+@@ -3877,6 +4157,8 @@ panvk_per_arch(CmdBeginRendering)(VkCommandBuffer commandBuffer,
+                                           PANVK_INSTR_WORK_TYPE_RENDER);
+    panvk_per_arch(panvk_instr_begin_work)(PANVK_SUBQUEUE_FRAGMENT, cmdbuf,
+                                           PANVK_INSTR_WORK_TYPE_RENDER);
++
++   gpu_time_begin(cmdbuf, resuming);
+ }
+ 
+ static void
+@@ -4227,6 +4509,15 @@ flush_tiling(struct panvk_cmd_buffer *cmdbuf)
+ 
+    cs_move64_to(b, add_val, 1);
+    cs_vt_end(b, cs_defer_indirect());
++   if (cmdbuf->state.gfx.render.gpu_time) {
++      /* klimtgpu v0.16: the other half of gpu_time_begin() */
++      struct cs_index time_addr = cs_scratch_reg64(b, 4);
++
++      cs_move64_to(b, time_addr, cmdbuf->state.gfx.render.gpu_time);
++      cs_store_state(b, time_addr, sizeof(uint64_t), MALI_CS_STATE_TIMESTAMP,
++                     cs_defer_indirect());
++      cmdbuf->state.gfx.render.gpu_time = 0;
++   }
+    panvk_instr_sync64_add(cmdbuf, PANVK_SUBQUEUE_VERTEX_TILER, true,
+                           MALI_CS_SYNC_SCOPE_CSG, add_val, sync_addr,
+                           cs_defer_indirect());
+diff --git a/src/panfrost/vulkan/panvk_cmd_draw.h b/src/panfrost/vulkan/panvk_cmd_draw.h
+index 735d1e7..6fe31fa 100644
+--- a/src/panfrost/vulkan/panvk_cmd_draw.h
++++ b/src/panfrost/vulkan/panvk_cmd_draw.h
+@@ -106,6 +106,9 @@ struct panvk_rendering_state {
+    struct pan_ptr fbds;
+    uint64_t tiler;
+ 
++   /* klimtgpu v0.16: timestamp slot of this pass (performance log), or 0 */
++   uint64_t gpu_time;
++
+    /* When a secondary command buffer has to flush draws, it disturbs the
+     * inherited context, and the primary command buffer needs to know. */
+    bool invalidate_inherited_ctx;
+diff --git a/src/panfrost/vulkan/panvk_cmd_pool.c b/src/panfrost/vulkan/panvk_cmd_pool.c
+index 358b5bf..f69f4e7 100644
+--- a/src/panfrost/vulkan/panvk_cmd_pool.c
++++ b/src/panfrost/vulkan/panvk_cmd_pool.c
+@@ -40,6 +40,7 @@ panvk_CreateCommandPool(VkDevice _device,
+ 
+    panvk_bo_pool_init(&pool->cs_bo_pool);
+    panvk_bo_pool_init(&pool->desc_bo_pool);
++   panvk_bo_pool_init(&pool->desc_big_bo_pool);
+    panvk_bo_pool_init(&pool->varying_bo_pool);
+    panvk_bo_pool_init(&pool->tls_bo_pool);
+    panvk_bo_pool_init(&pool->tls_big_bo_pool);
+@@ -62,6 +63,7 @@ panvk_DestroyCommandPool(VkDevice _device, VkCommandPool commandPool,
+ 
+    panvk_bo_pool_cleanup(&pool->cs_bo_pool);
+    panvk_bo_pool_cleanup(&pool->desc_bo_pool);
++   panvk_bo_pool_cleanup(&pool->desc_big_bo_pool);
+    panvk_bo_pool_cleanup(&pool->varying_bo_pool);
+    panvk_bo_pool_cleanup(&pool->tls_bo_pool);
+    panvk_bo_pool_cleanup(&pool->tls_big_bo_pool);
+@@ -84,6 +86,7 @@ panvk_ResetCommandPool(VkDevice _device, VkCommandPool commandPool,
+    const bool release_resources =
+       (flags & VK_COMMAND_POOL_RESET_RELEASE_RESOURCES_BIT) != 0;
+    if (release_resources) {
++      panvk_bo_pool_cleanup(&pool->desc_big_bo_pool);
+       panvk_bo_pool_cleanup(&pool->tls_big_bo_pool);
+    }
+ 
+diff --git a/src/panfrost/vulkan/panvk_cmd_pool.h b/src/panfrost/vulkan/panvk_cmd_pool.h
+index 9c17320..4d5eca1 100644
+--- a/src/panfrost/vulkan/panvk_cmd_pool.h
++++ b/src/panfrost/vulkan/panvk_cmd_pool.h
+@@ -14,6 +14,7 @@ struct panvk_cmd_pool {
+    struct vk_command_pool vk;
+    struct panvk_bo_pool cs_bo_pool;
+    struct panvk_bo_pool desc_bo_pool;
++   struct panvk_bo_pool desc_big_bo_pool;
+    struct panvk_bo_pool varying_bo_pool;
+    struct panvk_bo_pool tls_bo_pool;
+    struct panvk_bo_pool tls_big_bo_pool;
+diff --git a/src/panfrost/vulkan/panvk_device.h b/src/panfrost/vulkan/panvk_device.h
+index 2ee2e8b..2ef572a 100644
+--- a/src/panfrost/vulkan/panvk_device.h
++++ b/src/panfrost/vulkan/panvk_device.h
+@@ -126,6 +126,14 @@ struct panvk_device {
+       struct panvk_priv_mem state;
+    } poly_heap;
+ 
++   /* klimtgpu v0.16: ring of render pass timestamps for the performance log,
++    * { start, binned } per slot; no buffer when nobody wants a log */
++#define PANVK_GPU_TIME_SLOTS 4096
++   struct {
++      struct panvk_priv_bo *bo;
++      uint32_t next;
++   } gpu_time;
++
+    struct {
+       struct pandecode_context *decode_ctx;
+    } debug;
+diff --git a/src/panfrost/vulkan/panvk_mempool.c b/src/panfrost/vulkan/panvk_mempool.c
+index 75b243a..ec40e8a 100644
+--- a/src/panfrost/vulkan/panvk_mempool.c
++++ b/src/panfrost/vulkan/panvk_mempool.c
+@@ -41,6 +41,9 @@ panvk_pool_alloc_backing(struct panvk_pool *pool, size_t sz)
+                             panvk_get_gpu_page_size(pool->dev));
+    struct panvk_priv_bo *bo = NULL;
+ 
++   if (pool->props.pow2_big_bos && bo_sz > pool->base.slab_size)
++      bo_sz = util_next_power_of_two64(bo_sz);
++
+    /* If there's a free BO in our BO pool, let's pick it. */
+    if (pool->bo_pool && bo_sz == pool->base.slab_size &&
+        !list_is_empty(&pool->bo_pool->free_bos)) {
+@@ -53,12 +56,18 @@ panvk_pool_alloc_backing(struct panvk_pool *pool, size_t sz)
+                                   &pool->big_bo_pool->free_bos, node) {
+             const size_t picked_bo_sz = pan_kmod_bo_size(pooled_bo->bo);
+             /* check if we have any sufficient match */
+-            if (picked_bo_sz >= bo_sz) {
++            if (pool->props.pow2_big_bos) {
++               if (picked_bo_sz >= bo_sz &&
++                   (!bo || picked_bo_sz < pan_kmod_bo_size(bo->bo)))
++                  bo = pooled_bo;
++            } else if (picked_bo_sz >= bo_sz) {
+                bo = pooled_bo;
+                list_del(&bo->node);
+                break;
+             }
+          }
++         if (bo && pool->props.pow2_big_bos)
++            list_del(&bo->node);
+       }
+ 
+       if (bo == NULL) {
+diff --git a/src/panfrost/vulkan/panvk_mempool.h b/src/panfrost/vulkan/panvk_mempool.h
+index 0e7a6ce..07f6edf 100644
+--- a/src/panfrost/vulkan/panvk_mempool.h
++++ b/src/panfrost/vulkan/panvk_mempool.h
+@@ -44,6 +44,11 @@ struct panvk_pool_properties {
+    bool needs_locking;
+ 
+    bool prealloc;
++
++   /* klimtgpu v0.16: BOs bigger than a slab are rounded up to a power of two and
++    * the big BO pool hands out the smallest one that fits, so that allocations
++    * whose size changes a little every frame find a BO to reuse. */
++   bool pow2_big_bos;
+ };
+ 
+ /* Represents grow-only memory. It may be owned by the batch (OpenGL), or may
+diff --git a/src/panfrost/vulkan/panvk_vX_device.c b/src/panfrost/vulkan/panvk_vX_device.c
+index 8615694..d03d400 100644
+--- a/src/panfrost/vulkan/panvk_vX_device.c
++++ b/src/panfrost/vulkan/panvk_vX_device.c
+@@ -16,6 +16,11 @@
+ #include "vk_common_entrypoints.h"
+ #include "vk_drm_syncobj.h"
+ 
++#ifdef HAVE_KGDRM
++#include "kgperf.h"   /* klimtgpu v0.16: performance log */
++#endif
++#include "util/os_misc.h"
++
+ #include "panvk_buffer.h"
+ #include "panvk_cmd_alloc.h"
+ #include "panvk_cmd_buffer.h"
+@@ -447,6 +452,41 @@ cleanup_va_heaps(struct panvk_device *device)
+       util_vma_heap_finish(&device->as.heaps[i].heap);
+ }
+ 
++/* klimtgpu v0.16: render pass timestamps for kgdrm's performance log */
++static bool
++gpu_time_wanted(void)
++{
++#if PAN_ARCH < 10
++   return false;
++#elif defined(HAVE_KGDRM)
++   return kgperf_wanted();
++#else
++   return os_get_option("KGDRM_GPUTIME") != NULL;
++#endif
++}
++
++static void
++gpu_time_attach(struct panvk_device *device)
++{
++#ifdef HAVE_KGDRM
++   const struct panvk_physical_device *pdev =
++      to_panvk_physical_device(device->vk.physical);
++
++   /* timestampPeriod is in ns per tick */
++   kgperf_gpu_times(device->gpu_time.bo->addr.host, PANVK_GPU_TIME_SLOTS,
++                    pdev->vk.properties.timestampPeriod);
++#endif
++}
++
++static void
++gpu_time_detach(struct panvk_device *device)
++{
++#ifdef HAVE_KGDRM
++   if (device->gpu_time.bo)
++      kgperf_gpu_times_end(device->gpu_time.bo->addr.host);
++#endif
++}
++
+ VkResult
+ panvk_per_arch(create_device)(struct panvk_physical_device *physical_device,
+                               const VkDeviceCreateInfo *pCreateInfo,
+@@ -629,6 +669,20 @@ panvk_per_arch(create_device)(struct panvk_physical_device *physical_device,
+    u_printf_init(&device->printf.ctx, device->printf.bo,
+                  device->printf.bo->addr.host);
+ 
++   if (gpu_time_wanted()) {
++      /* Not worth failing for: without the buffer the log has no GPU times. */
++      if (panvk_priv_bo_create(device,
++                               PANVK_GPU_TIME_SLOTS * 2 * sizeof(uint64_t), 0,
++                               VK_SYSTEM_ALLOCATION_SCOPE_DEVICE,
++                               &device->gpu_time.bo) == VK_SUCCESS) {
++         memset(device->gpu_time.bo->addr.host, 0,
++                PANVK_GPU_TIME_SLOTS * 2 * sizeof(uint64_t));
++         gpu_time_attach(device);
++      } else {
++         device->gpu_time.bo = NULL;
++      }
++   }
++
+    device->drm_fd = device->kmod.dev->fd;
+    device->vk.sync =  pan_kmod_sync_clone(device->kmod.dev);
+ 
+@@ -699,6 +753,8 @@ err_free_mem_cache:
+ err_free_precomp:
+    panvk_precomp_cleanup(device);
+ err_free_priv_bos:
++   gpu_time_detach(device);
++   panvk_priv_bo_unref(device->gpu_time.bo);
+    if (device->printf.bo)
+       u_printf_destroy(&device->printf.ctx);
+    panvk_priv_bo_unref(device->printf.bo);
+@@ -749,6 +805,8 @@ panvk_per_arch(destroy_device)(struct panvk_device *device,
+    panvk_meta_cleanup(device);
+    vk_pipeline_cache_destroy(device->vk.mem_cache, NULL);
+    pan_kmod_bo_put(device->sparse_mem.blackhole);
++   gpu_time_detach(device);
++   panvk_priv_bo_unref(device->gpu_time.bo);
+    u_printf_destroy(&device->printf.ctx);
+    panvk_priv_bo_unref(device->printf.bo);
+    panvk_priv_bo_unref(device->tiler_oom.handlers_bo);
